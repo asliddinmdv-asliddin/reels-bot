@@ -1,8 +1,10 @@
 // Шаг 3 (сценарий) и озвучка через Gemini API. Ключ: GEMINI_API_KEY.
 
 const API = 'https://generativelanguage.googleapis.com/v1beta/models';
-const TEXT_MODEL = process.env.GEMINI_TEXT_MODEL || 'gemini-2.5-flash';
-const TTS_MODEL = process.env.GEMINI_TTS_MODEL || 'gemini-2.5-flash-preview-tts';
+// Список моделей по порядку: если Google закроет одну, берём следующую.
+const list = (env, defaults) => [...(env ? env.split(',') : []), ...defaults].map((s) => s.trim()).filter(Boolean);
+const TEXT_MODELS = list(process.env.GEMINI_TEXT_MODEL, ['gemini-3.8-flash', 'gemini-3.6-flash', 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite']);
+const TTS_MODELS = list(process.env.GEMINI_TTS_MODEL, ['gemini-3.8-flash-tts', 'gemini-3.8-flash-lite-tts', 'gemini-3.1-flash-tts-preview']);
 
 export const KINDS = ['cat', 'dog', 'bunny', 'bear', 'fox', 'frog', 'pig', 'chick', 'mouse', 'owl'];
 export const BACKGROUNDS = ['meadow', 'forest', 'beach', 'kitchen', 'bedroom', 'snow', 'park', 'space', 'pond', 'city'];
@@ -12,20 +14,46 @@ export const PROPS = ['none', 'ball', 'cake', 'apple', 'balloon', 'umbrella', 'g
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-async function gemini(model, body, attempt = 1) {
+class ModelUnavailable extends Error {}
+const preferred = new Map(); // какая модель сработала — её и используем дальше
+
+async function callModel(model, body, attempt = 1) {
   const res = await fetch(`${API}/${model}:generateContent`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'x-goog-api-key': process.env.GEMINI_API_KEY },
     body: JSON.stringify(body),
   });
-  if ((res.status === 429 || res.status >= 500) && attempt < 6) {
-    // Лимит запросов: ждём и пробуем ещё раз.
-    await sleep(15000 * attempt);
-    return gemini(model, body, attempt + 1);
+  const json = await res.json().catch(() => ({}));
+  const msg = json.error?.message || `HTTP ${res.status}`;
+  if (res.ok) return json;
+  // Модель закрыта, не найдена или на бесплатном тарифе для неё лимит 0 — пробуем следующую.
+  if ([400, 403, 404].includes(res.status) && /model|not found|not available|no longer|not supported/i.test(msg)) {
+    throw new ModelUnavailable(`${model}: ${msg}`);
   }
-  const json = await res.json();
-  if (!res.ok) throw new Error(`Gemini ${model}: ${json.error?.message || res.status}`);
-  return json;
+  if (res.status === 429 && /limit: 0\b/.test(msg)) throw new ModelUnavailable(`${model}: ${msg}`);
+  if ((res.status === 429 || res.status >= 500) && attempt < 6) {
+    await sleep(15000 * attempt); // лимит запросов: ждём и пробуем ещё раз
+    return callModel(model, body, attempt + 1);
+  }
+  throw new Error(`Gemini ${model}: ${msg}`);
+}
+
+async function gemini(models, body) {
+  const key = models.join();
+  const order = preferred.has(key) ? [preferred.get(key), ...models.filter((m) => m !== preferred.get(key))] : models;
+  const skipped = [];
+  for (const model of order) {
+    try {
+      const json = await callModel(model, body);
+      preferred.set(key, model);
+      return json;
+    } catch (e) {
+      if (!(e instanceof ModelUnavailable)) throw e;
+      console.warn('Модель недоступна, пробую следующую:', e.message);
+      skipped.push(e.message);
+    }
+  }
+  throw new Error(`Ни одна модель Gemini не подошла:\n${skipped.join('\n')}`);
 }
 
 export async function writeScript({ niche, style, insights, recentTopics, redoComment, previous }) {
@@ -63,7 +91,7 @@ ${redoComment ? `Пожелание автора к переделке: «${redo
 Правила: 1–3 героя, 5–7 сцен, в каждой сцене на экране 1–3 героя. Последняя сцена — смешная развязка.
 Действия и эмоции должны совпадать с тем, что происходит в тексте.`;
 
-  const json = await gemini(TEXT_MODEL, {
+  const json = await gemini(TEXT_MODELS, {
     contents: [{ role: 'user', parts: [{ text: prompt }] }],
     generationConfig: { responseMimeType: 'application/json', temperature: 1.0 },
   });
@@ -114,7 +142,7 @@ export function normalizeScript(s) {
 
 // Озвучка одной фразы. Возвращает «сырой» звук PCM 16 бит, 24000 Гц, моно.
 export async function speak(text, voice = process.env.GEMINI_TTS_VOICE || 'Puck') {
-  const json = await gemini(TTS_MODEL, {
+  const json = await gemini(TTS_MODELS, {
     contents: [{
       role: 'user',
       parts: [{ text: `Прочитай весело и выразительно, как добрый рассказчик детского мультика, меняя голос для реплик героев:\n${text}` }],
