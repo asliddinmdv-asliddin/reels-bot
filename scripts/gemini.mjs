@@ -104,7 +104,7 @@ ${redoComment ? `Пожелание автора к переделке: «${redo
       "actions": {"a": что делает герой, пока слушает, один из ${JSON.stringify(ACTIONS)}},
       "emotions": {"a": один из ${JSON.stringify(EMOTIONS)}},
       "lines": [
-        {"speaker": "id героя (или \\"narrator\\" для рассказчика)", "text": "реплика, 3–12 слов",
+        {"speaker": "id героя, который говорит", "text": "реплика, 3–12 слов",
          "action": что делает говорящий, один из ${JSON.stringify(ACTIONS)}, "emotion": один из ${JSON.stringify(EMOTIONS)}}
       ]
     }
@@ -112,7 +112,7 @@ ${redoComment ? `Пожелание автора к переделке: «${redo
 }
 Голоса (у каждого героя должен быть СВОЙ голос): ${voiceList}.
 Правила: 2–3 героя. 4–6 сцен. В каждой сцене 1–3 реплики, всего 8–14 реплик.
-Говорить могут только герои, которые есть на экране в этой сцене. Рассказчик — максимум одна короткая реплика в начале.
+Говорить могут только герои, которые есть на экране в этой сцене. РАССКАЗЧИКА НЕТ: никакого голоса за кадром, всё понятно только из реплик героев.
 Реплики короткие и смешные, герои обращаются друг к другу по имени. Последняя сцена — смешная развязка.
 Действия и эмоции должны совпадать с тем, что говорится.`;
 
@@ -153,8 +153,9 @@ export function normalizeScript(s) {
       actions[id] = pick(sc.actions?.[id], ACTIONS, 'idle');
       emotions[id] = pick(sc.emotions?.[id], EMOTIONS, 'happy');
     }
-    let lines = (sc.lines || []).slice(0, 4).map((l) => {
-      const speaker = on_screen.includes(l.speaker) ? l.speaker : 'narrator';
+    // Рассказчика нет: реплики «за кадром» выбрасываем, говорят только герои на экране.
+    let lines = (sc.lines || []).filter((l) => on_screen.includes(l.speaker)).slice(0, 4).map((l) => {
+      const speaker = l.speaker;
       return {
         speaker,
         text: String(l.text || '').trim(),
@@ -164,7 +165,7 @@ export function normalizeScript(s) {
     }).filter((l) => l.text);
     // Старый формат (один текст на сцену) тоже понимаем.
     if (!lines.length && sc.narration) {
-      lines = [{ speaker: on_screen.includes(sc.speaker) ? sc.speaker : 'narrator', text: String(sc.narration), action: 'talk', emotion: 'happy' }];
+      lines = [{ speaker: on_screen.includes(sc.speaker) ? sc.speaker : on_screen[0], text: String(sc.narration), action: 'talk', emotion: 'happy' }];
     }
     return { background: pick(sc.background, BACKGROUNDS, 'meadow'), on_screen, prop: pick(sc.prop, PROPS, 'none'), actions, emotions, lines };
   }).filter((sc) => sc.lines.length);
