@@ -79,7 +79,7 @@ ${redoComment ? `Пожелание автора к переделке: «${redo
   "scenes": [
     {
       "background": один из ${JSON.stringify(BACKGROUNDS)},
-      "narration": "текст рассказчика для этой сцены, можно с репликами героев в кавычках, 10–25 слов",
+      "narration": "текст рассказчика для этой сцены, можно с репликами героев в кавычках, 8–16 слов",
       "on_screen": ["a"],
       "speaker": "id героя, который говорит в этой сцене, или null",
       "actions": {"a": один из ${JSON.stringify(ACTIONS)}},
@@ -145,7 +145,7 @@ export async function speak(text, voice = process.env.GEMINI_TTS_VOICE || 'Puck'
   const json = await gemini(TTS_MODELS, {
     contents: [{
       role: 'user',
-      parts: [{ text: `Прочитай весело и выразительно, как добрый рассказчик детского мультика, меняя голос для реплик героев:\n${text}` }],
+      parts: [{ text: `Прочитай весело, бодро и в живом темпе, как добрый рассказчик детского мультика, меняя голос для реплик героев:\n${text}` }],
     }],
     generationConfig: {
       responseModalities: ['AUDIO'],

@@ -1,6 +1,6 @@
 // Шаг 5 схемы: сюда Telegram присылает нажатия кнопок и сообщения.
 import { db, getVideo, updateVideo, getSetting, setSetting } from '../lib/supabase.js';
-import { tg, notify, adminChatId, escapeHtml } from '../lib/telegram.js';
+import { tg, notify, adminChatId, escapeHtml, sendReview } from '../lib/telegram.js';
 import { startRender } from '../lib/github.js';
 import { publishNext } from '../lib/publish.js';
 
@@ -50,7 +50,14 @@ async function onMessage(msg) {
   }
 
   if (text.startsWith('/start') || text.startsWith('/help')) {
-    return notify(`Привет! Я делаю мультики и присылаю их на проверку.\n\n${HELP}`);
+    await notify(`Привет! Я делаю мультики и присылаю их на проверку.\n\n${HELP}`);
+    return resendStuck();
+  }
+
+  if (text.startsWith('/resend')) {
+    const n = await resendStuck();
+    if (!n) await notify('Нет готовых роликов, которые не дошли до тебя.');
+    return;
   }
 
   if (text.startsWith('/new')) {
@@ -144,6 +151,24 @@ async function onButton(cb) {
   }
 
   return tg('answerCallbackQuery', { callback_query_id: cb.id });
+}
+
+// Ролики, которые собрались, но не дошли до Telegram (например, бот ещё не был запущен).
+async function resendStuck() {
+  const { data } = await db()
+    .from('videos')
+    .select('*')
+    .in('status', ['failed', 'pending'])
+    .is('telegram_message_id', null)
+    .not('video_url', 'is', null)
+    .not('topic', 'is', null)
+    .order('created_at', { ascending: true })
+    .limit(3);
+  for (const v of data || []) {
+    const msgId = await sendReview(v);
+    await updateVideo(v.id, { status: 'pending', telegram_message_id: msgId });
+  }
+  return (data || []).length;
 }
 
 async function redo(id, comment) {
