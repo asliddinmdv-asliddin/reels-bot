@@ -24,6 +24,7 @@ export default async function handler(req, res) {
         { command: 'queue', description: 'Что в очереди' },
         { command: 'publish', description: 'Опубликовать следующий одобренный' },
         { command: 'cancel', description: 'Отменить ввод комментария' },
+        { command: 'ig', description: 'Подключить Instagram: /ig ТОКЕН' },
       ],
     });
     res

@@ -3,12 +3,14 @@ import { db, getVideo, updateVideo, getSetting, setSetting } from '../lib/supaba
 import { tg, notify, adminChatId, escapeHtml, sendReview } from '../lib/telegram.js';
 import { startRender } from '../lib/github.js';
 import { publishNext } from '../lib/publish.js';
+import { connectInstagram } from '../lib/instagram.js';
 
 const HELP =
   'Команды:\n' +
   '/new — сделать новый мультик прямо сейчас\n' +
   '/queue — что сейчас в очереди\n' +
   '/publish — опубликовать следующий одобренный ролик сейчас\n' +
+  '/ig ТОКЕН — подключить Instagram\n' +
   '/cancel — отменить ввод комментария';
 
 export default async function handler(req, res) {
@@ -75,6 +77,19 @@ async function onMessage(msg) {
     };
     const lines = Object.entries(counts).map(([k, v]) => `${names[k] || k}: ${v}`);
     return notify(lines.length ? lines.join('\n') : 'Пока пусто. Отправь /new');
+  }
+
+  if (text.startsWith('/ig')) {
+    // Сразу удаляем сообщение с токеном, чтобы он не остался в переписке.
+    await tg('deleteMessage', { chat_id: chatId, message_id: msg.message_id }).catch(() => {});
+    const token = text.replace(/^\/ig(@\S+)?/, '').trim();
+    if (!token) return notify('Отправь так: /ig ТОКЕН (токен из Meta, начинается с IG...)');
+    try {
+      const name = await connectInstagram(token);
+      return notify(`✅ Instagram @${escapeHtml(name)} подключён! Одобренные ролики будут выходить в 08:00 и 20:00. Сообщение с токеном я удалил.`);
+    } catch (e) {
+      return notify(`❌ Токен не подошёл: ${escapeHtml(e.message)}\nСообщение с токеном я удалил. Попробуй скопировать токен ещё раз.`);
+    }
   }
 
   if (text.startsWith('/publish')) {
