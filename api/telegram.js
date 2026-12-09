@@ -30,15 +30,15 @@ export default async function handler(req, res) {
   res.status(200).send('ok');
 }
 
-function isAdmin(chatId) {
-  return String(chatId) === String(adminChatId());
+async function isAdmin(chatId) {
+  return String(chatId) === String(await adminChatId());
 }
 
 async function onMessage(msg) {
   const chatId = msg.chat.id;
   const text = (msg.text || '').trim();
 
-  if (!isAdmin(chatId)) {
+  if (!(await isAdmin(chatId))) {
     // Чужим отвечаем только их chat id, чтобы ты смог узнать свой при настройке.
     if (text.startsWith('/start')) {
       await tg('sendMessage', {
@@ -101,7 +101,7 @@ async function onMessage(msg) {
 
 async function onButton(cb) {
   const chatId = cb.message?.chat?.id;
-  if (!isAdmin(chatId)) {
+  if (!(await isAdmin(chatId))) {
     return tg('answerCallbackQuery', { callback_query_id: cb.id, text: 'Нет доступа' });
   }
 

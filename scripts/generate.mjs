@@ -93,7 +93,7 @@ async function sendForReview(id, script, videoPath, seconds) {
     `🎬 <b>${escapeHtml(script.title)}</b> (#${id}, ${Math.round(seconds)} сек)\n\n` +
     `${escapeHtml(script.caption).slice(0, 800)}`;
   const form = new FormData();
-  form.append('chat_id', String(adminChatId()));
+  form.append('chat_id', String(await adminChatId()));
   form.append('caption', caption);
   form.append('parse_mode', 'HTML');
   form.append('supports_streaming', 'true');
