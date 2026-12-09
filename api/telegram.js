@@ -79,11 +79,18 @@ async function onMessage(msg) {
     return notify(lines.length ? lines.join('\n') : 'Пока пусто. Отправь /new');
   }
 
-  if (text.startsWith('/ig')) {
+  // Токен Instagram: «/ig ТОКЕН», просто токен (EAA… / IGAA…) или токен после отдельной команды /ig.
+  const looksLikeToken = /^(EAA|IGAA|IGQ)[A-Za-z0-9_-]{60,}$/.test(text);
+  const awaitingIg = (await getSetting('awaiting_ig', '')) === '1';
+  if (text.startsWith('/ig') || looksLikeToken || (awaitingIg && /^[A-Za-z0-9_-]{60,}$/.test(text))) {
     // Сразу удаляем сообщение с токеном, чтобы он не остался в переписке.
     await tg('deleteMessage', { chat_id: chatId, message_id: msg.message_id }).catch(() => {});
     const token = text.replace(/^\/ig(@\S+)?/, '').trim();
-    if (!token) return notify('Отправь так: /ig ТОКЕН (токен из Meta, начинается с IG...)');
+    if (!token) {
+      await setSetting('awaiting_ig', '1');
+      return notify('Пришли токен следующим сообщением (просто вставь его и отправь).');
+    }
+    await setSetting('awaiting_ig', '');
     try {
       const name = await connectInstagram(token);
       return notify(`✅ Instagram @${escapeHtml(name)} подключён! Одобренные ролики будут выходить в 08:00 и 20:00. Сообщение с токеном я удалил.`);
