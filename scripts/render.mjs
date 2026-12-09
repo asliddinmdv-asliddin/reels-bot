@@ -7,17 +7,24 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const FPS = Number(process.env.FPS || 24);
 const RATE = 24000; // частота звука Gemini TTS
-const TITLE = 1.8, OUTRO = 2.4, GAP = 0.35;
+const TITLE = 1.8, OUTRO = 2.4, GAP = 0.3;
 
-// Расписание ролика: заставка -> сцены (по длине озвучки) -> концовка.
+// Расписание ролика: заставка -> сцены (реплики по очереди, по длине озвучки) -> концовка.
+// durations[i][j] — длина реплики j в сцене i (секунды).
 export function buildTimeline(script, durations) {
   const tl = [{ type: 'title', start: 0, end: TITLE }];
   let t = TITLE;
   script.scenes.forEach((sc, index) => {
-    const voice = durations[index];
-    const start = t, voiceStart = t + 0.15, end = voiceStart + voice + GAP;
-    tl.push({ type: 'scene', index, start, end, voiceStart, subs: subtitles(sc.narration, voiceStart, voice) });
-    t = end;
+    const start = t;
+    t += 0.35; // герои появляются
+    const lines = sc.lines.map((ln, j) => {
+      const dur = durations[index][j];
+      const item = { ...ln, index: j, start: t, end: t + dur, subs: subtitles(ln.text, t, dur) };
+      t += dur + GAP;
+      return item;
+    });
+    t += 0.25;
+    tl.push({ type: 'scene', index, start, end: t, lines });
   });
   tl.push({ type: 'outro', start: t, end: t + OUTRO });
   return tl;
@@ -31,7 +38,7 @@ function subtitles(text, start, dur) {
   for (const w of words) {
     cur.push(w);
     const len = cur.join(' ').length;
-    if (cur.length >= 5 || len > 26 || /[.!?…]$/.test(w)) { chunks.push(cur.join(' ')); cur = []; }
+    if (cur.length >= 6 || len > 30 || /[.!?…]$/.test(w)) { chunks.push(cur.join(' ')); cur = []; }
   }
   if (cur.length) chunks.push(cur.join(' '));
   const total = chunks.reduce((a, c) => a + c.length + 4, 0);
@@ -44,15 +51,19 @@ function subtitles(text, start, dur) {
   });
 }
 
-// Собираем общий звук: тишина на заставке, фразы на своих местах, тишина в конце.
+// Собираем общий звук: каждая реплика на своё место, между ними тишина.
+// pcmList[i][j] — звук реплики j в сцене i.
 export async function buildAudio(pcmList, timeline, outPath) {
   const total = timeline[timeline.length - 1].end;
   const samples = Math.ceil(total * RATE);
   const pcm = Buffer.alloc(samples * 2);
-  timeline.filter((s) => s.type === 'scene').forEach((s) => {
-    const offset = Math.floor(s.voiceStart * RATE) * 2;
-    pcmList[s.index].copy(pcm, offset, 0, Math.min(pcmList[s.index].length, pcm.length - offset));
-  });
+  for (const seg of timeline.filter((s) => s.type === 'scene')) {
+    for (const ln of seg.lines) {
+      const src = pcmList[seg.index][ln.index];
+      const offset = Math.floor(ln.start * RATE) * 2;
+      src.copy(pcm, offset, 0, Math.min(src.length, pcm.length - offset));
+    }
+  }
   const header = Buffer.alloc(44);
   header.write('RIFF', 0); header.writeUInt32LE(36 + pcm.length, 4); header.write('WAVE', 8);
   header.write('fmt ', 12); header.writeUInt32LE(16, 16); header.writeUInt16LE(1, 20); header.writeUInt16LE(1, 22);

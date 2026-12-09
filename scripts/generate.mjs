@@ -4,11 +4,10 @@ import { readFile, mkdir } from 'node:fs/promises';
 import path from 'node:path';
 import { db, getSetting, getVideo, updateVideo } from '../lib/supabase.js';
 import { reviewKeyboard, notify, escapeHtml, adminChatId } from '../lib/telegram.js';
-import { writeScript, speak } from './gemini.mjs';
+import { writeScript, speak, NARRATOR_VOICE } from './gemini.mjs';
 import { buildTimeline, buildAudio, renderVideo, pcmSeconds } from './render.mjs';
 
 const OUT = path.resolve('out');
-const VOICES = ['Puck', 'Leda', 'Zephyr', 'Fenrir', 'Aoede'];
 
 async function main() {
   await mkdir(OUT, { recursive: true });
@@ -44,14 +43,23 @@ async function main() {
     });
     console.log('Сценарий:', script.title, `(${script.scenes.length} сцен)`);
 
-    // 4. Озвучка: один голос рассказчика на весь ролик.
-    const voice = process.env.GEMINI_TTS_VOICE || VOICES[videoId % VOICES.length];
+    // 4. Озвучка: каждый герой своим голосом, реплика за репликой.
+    const byId = Object.fromEntries(script.characters.map((c) => [c.id, c]));
     const pcm = [];
-    for (const [i, sc] of script.scenes.entries()) {
-      pcm.push(await speak(sc.narration, voice));
-      console.log(`Озвучка ${i + 1}/${script.scenes.length}`);
+    let n = 0;
+    const total = script.scenes.reduce((a, sc) => a + sc.lines.length, 0);
+    for (const sc of script.scenes) {
+      const scenePcm = [];
+      for (const ln of sc.lines) {
+        const ch = byId[ln.speaker];
+        scenePcm.push(await speak(ln.text, ch?.voice || NARRATOR_VOICE, {
+          style: ch?.voice_style, emotion: ln.emotion, narrator: !ch,
+        }));
+        console.log(`Озвучка ${++n}/${total}`);
+      }
+      pcm.push(scenePcm);
     }
-    const timeline = buildTimeline(script, pcm.map(pcmSeconds));
+    const timeline = buildTimeline(script, pcm.map((sc) => sc.map(pcmSeconds)));
     const audioPath = path.join(OUT, `${videoId}.wav`);
     await buildAudio(pcm, timeline, audioPath);
 
@@ -72,7 +80,7 @@ async function main() {
     const { data: pub } = db().storage.from('videos').getPublicUrl(storagePath);
 
     await updateVideo(videoId, {
-      status: 'pending', topic: script.title, style: voice, script, caption: script.caption,
+      status: 'pending', topic: script.title, style: 'dialog', script, caption: script.caption,
       video_path: storagePath, video_url: pub.publicUrl, redo_comment: null,
     });
 

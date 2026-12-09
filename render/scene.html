@@ -16,12 +16,18 @@
     -webkit-text-stroke: 14px #2b2140; paint-order: stroke fill; letter-spacing: 1px; }
   #sub .w { display: inline-block; }
   #flash { position: absolute; inset: 0; background: #fff; opacity: 0; }
+  #bubble { position: absolute; display: none; max-width: 760px; min-width: 260px; padding: 26px 40px 30px;
+    background: #fff; border: 8px solid #2b2140; border-radius: 56px; text-align: center;
+    font-weight: 900; font-size: 64px; line-height: 1.12; color: #2b2140; transform: translateX(-50%);
+    box-shadow: 0 14px 0 rgba(43,33,64,0.18); }
+  #bubble .name { display: block; font-size: 40px; margin-bottom: 6px; letter-spacing: 1px; }
 </style>
 </head>
 <body>
 <div id="stage">
   <svg id="svg" width="1080" height="1920" viewBox="0 0 1080 1920" xmlns="http://www.w3.org/2000/svg"></svg>
   <div id="sub"></div>
+  <div id="bubble"></div>
   <div id="flash"></div>
 </div>
 <script>
@@ -463,29 +469,42 @@ function layout(n) {
   return { xs: [200, 540, 880], s: 0.72 };
 }
 
-function drawScene(sc, local, T, pop) {
-  const chars = sc.on_screen.map((id) => DATA.characters.find((c) => c.id === id));
+// Кто где стоит в сцене (нужно и для героев, и для облачка).
+function scenePlacement(sc) {
+  const chars = sc.on_screen.map((id) => DATA.characters.find((c) => c.id === id)).filter(Boolean);
   const { xs, s } = layout(chars.length);
+  return { chars, xs, s };
+}
+
+function drawScene(sc, local, T, line) {
+  const { chars, xs, s } = scenePlacement(sc);
   let out = BACKGROUNDS[sc.background](T);
-  // предмет
+  let propFront = '';
   if (sc.prop && sc.prop !== 'none') {
     const px = chars.length === 1 ? 870 : chars.length === 2 ? 540 : 370;
     const behind = ['balloon', 'umbrella', 'star'].includes(sc.prop);
     const propX = sc.prop === 'balloon' || sc.prop === 'umbrella' ? xs[0] + (sc.prop === 'balloon' ? 150 : 0) : px;
     const p = prop(sc.prop, local, propX);
     if (behind) out += p;
-    var propFront = behind ? '' : `<g transform="translate(${propX},${GROUND + 20}) scale(0.85) translate(${-propX},${-GROUND})">${p}</g>`;
+    else propFront = `<g transform="translate(${propX},${GROUND + 20}) scale(0.85) translate(${-propX},${-GROUND})">${p}</g>`;
   }
+  const speakerIdx = line ? chars.findIndex((c) => c.id === line.speaker) : -1;
   chars.forEach((c, i) => {
-    const facing = chars.length === 1 ? 1 : (xs[i] < 540 ? 1 : xs[i] > 540 ? -1 : 1);
-    const delay = i * 0.08;
-    const sc2 = s * back((local - delay) / 0.35 * pop + (1 - pop));
-    out += placeCharacter(c, {
-      t: local + i * 0.37, action: sc.actions[c.id] || 'idle', emotion: sc.emotions[c.id] || 'happy',
-      speaking: sc.speaker === c.id || (sc.actions[c.id] === 'talk'), facing,
-    }, xs[i], Math.max(0.001, sc2));
+    const speaking = i === speakerIdx;
+    // Слушатели смотрят на говорящего, говорящий — на ближайшего соседа.
+    let facing;
+    if (speakerIdx >= 0 && !speaking) facing = xs[speakerIdx] >= xs[i] ? 1 : -1;
+    else if (speaking && chars.length > 1) facing = (i === 0 ? 1 : (i === chars.length - 1 ? -1 : (xs[speakerIdx] < 540 ? 1 : -1)));
+    else facing = chars.length === 1 ? 1 : (xs[i] < 540 ? 1 : -1);
+    const action = speaking ? (line.action === 'idle' ? 'talk' : line.action) : (sc.actions[c.id] || 'idle');
+    const emotion = speaking ? line.emotion : (sc.emotions[c.id] || 'happy');
+    const sc2 = s * back((local - i * 0.08) / 0.35);
+    const st = { t: local + i * 0.37, action, emotion, speaking, facing };
+    // говорящий чуть больше и ближе к нам
+    const grow = speaking ? 1.06 : 1;
+    out += placeCharacter(c, st, xs[i], Math.max(0.001, sc2 * grow));
   });
-  out += propFront || '';
+  out += propFront;
   return out;
 }
 
@@ -531,24 +550,47 @@ window.renderAt = (T) => {
   let svg = '';
   if (seg.type === 'title') svg = titleCard(local, T);
   else if (seg.type === 'outro') svg = outroCard(local, T);
-  else {
+  let line = null;
+  if (seg.type === 'scene') {
+    for (const l of seg.lines) if (T >= l.start - 0.05 && T < l.end + 0.15) { line = l; break; }
     const sc = DATA.scenes[seg.index];
-    const zoom = 1 + 0.035 * (local / Math.max(1, seg.end - seg.start));
-    svg = `<g transform="translate(540,1300) scale(${zoom}) translate(-540,-1300)">${drawScene(sc, local, T, 1)}</g>`;
+    svg = drawScene(sc, local, T, line);
   }
   document.getElementById('svg').innerHTML = svg;
 
-  // субтитры
+  // Текст реплики: облачко над говорящим героем или полоска внизу для рассказчика.
   const sub = document.getElementById('sub');
-  let text = '';
-  if (seg.type === 'scene' && seg.subs) {
-    for (const c of seg.subs) if (T >= c.start && T < c.end) { text = c.text; var cs = c; break; }
+  const bubble = document.getElementById('bubble');
+  sub.innerHTML = ''; bubble.style.display = 'none';
+  if (line) {
+    let chunk = line.subs[line.subs.length - 1];
+    for (const c of line.subs) if (T < c.end) { chunk = c; break; }
+    const pop = 0.85 + 0.15 * back(clamp((T - chunk.start) / 0.15, 0, 1));
+    const sc = DATA.scenes[seg.index];
+    const { chars, xs, s } = scenePlacement(sc);
+    const idx = chars.findIndex((c) => c.id === line.speaker);
+    if (idx >= 0) {
+      const ch = chars[idx];
+      const headTop = GROUND - 560 * s * 1.06;
+      const anchorY = Math.max(520, headTop - 230 * s);
+      const x = clamp(xs[idx], 400, 680);
+      bubble.style.display = 'block';
+      bubble.style.left = x + 'px';
+      bubble.style.top = 'auto';
+      bubble.style.bottom = (H - anchorY) + 'px';
+      bubble.style.borderColor = shade(ch.color, -0.45);
+      bubble.style.transform = `translateX(-50%) scale(${pop})`;
+      bubble.style.transformOrigin = '50% 100%';
+      bubble.innerHTML = `<span class="name" style="color:${shade(ch.color, -0.35)}">${escapeHtml(ch.name)}</span>${escapeHtml(chunk.text)}`;
+      // хвостик облачка к голове героя
+      const tail = `<path d="M${x - 34} ${anchorY - 6} L${x + 34} ${anchorY - 6} L${xs[idx] + (xs[idx] < x ? -10 : 10)} ${anchorY + 70} Z" fill="#fff" stroke="${shade(ch.color, -0.45)}" stroke-width="8" stroke-linejoin="round"/>
+                    <rect x="${x - 30}" y="${anchorY - 16}" width="60" height="14" fill="#fff"/>`;
+      document.getElementById('svg').insertAdjacentHTML('beforeend', tail);
+    } else {
+      sub.style.transform = `scale(${pop})`;
+      sub.innerHTML = escapeHtml(chunk.text);
+    }
   }
-  if (text) {
-    const p = clamp((T - cs.start) / 0.15, 0, 1);
-    sub.style.transform = `scale(${0.85 + 0.15 * back(p)})`;
-    sub.innerHTML = escapeHtml(text);
-  } else sub.innerHTML = '';
 
   // вспышка при смене сцены
   const since = T - seg.start;

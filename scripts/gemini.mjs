@@ -12,6 +12,18 @@ export const ACTIONS = ['idle', 'talk', 'jump', 'dance', 'spin', 'shake', 'run',
 export const EMOTIONS = ['happy', 'sad', 'surprised', 'angry', 'sleepy'];
 export const PROPS = ['none', 'ball', 'cake', 'apple', 'balloon', 'umbrella', 'gift', 'star', 'bucket'];
 
+// Готовые голоса Gemini (у каждого героя свой). Рассказчик — отдельный голос.
+export const NARRATOR_VOICE = process.env.GEMINI_NARRATOR_VOICE || 'Charon';
+export const VOICES = {
+  Puck: 'бодрый, задорный (мальчик)',
+  Leda: 'юный, звонкий (девочка)',
+  Fenrir: 'возбуждённый, быстрый (мальчик)',
+  Zephyr: 'яркий, весёлый (девочка)',
+  Kore: 'уверенный, деловой (девочка)',
+  Orus: 'солидный, важный (взрослый)',
+  Aoede: 'лёгкий, мечтательный (девочка)',
+};
+
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 class ModelUnavailable extends Error {}
@@ -57,11 +69,13 @@ async function gemini(models, body) {
 }
 
 export async function writeScript({ niche, style, insights, recentTopics, redoComment, previous }) {
+  const voiceList = Object.entries(VOICES).map(([v, d]) => `${v} — ${d}`).join('; ');
   const prompt = `
 Ты — сценарист коротких смешных мультиков для детей 3–7 лет (вертикальные ролики Reels/Shorts, 30–45 секунд).
 Тематика канала: ${niche}
 Стиль: ${style}
-Язык: русский. Простые слова, короткие фразы, добрый юмор, смешная развязка в конце. Никакого страха, насилия, обидных шуток.
+Язык: русский. Это ДИАЛОГ: герои разговаривают друг с другом короткими живыми репликами, шутят, удивляются, спорят по-доброму.
+Простые слова, добрый юмор, смешная развязка в конце. Никакого страха, насилия, обидных шуток.
 Герои только свои, придуманные (никаких известных персонажей из чужих мультиков и брендов).
 
 ${insights ? `Что мы узнали из статистики прошлых роликов (учитывай!):\n${insights}\n` : ''}
@@ -74,22 +88,28 @@ ${redoComment ? `Пожелание автора к переделке: «${redo
   "title": "короткое смешное название, до 50 символов",
   "caption": "подпись для поста: 1–2 предложения для родителей + 5–8 хэштегов (#мультики #длядетей ...)",
   "characters": [
-    {"id": "a", "name": "имя героя", "kind": один из ${JSON.stringify(KINDS)}, "color": "яркий цвет в формате #RRGGBB"}
+    {"id": "a", "name": "имя героя", "kind": один из ${JSON.stringify(KINDS)},
+     "color": "яркий цвет #RRGGBB", "voice": голос из списка, "voice_style": "как говорит: например «писклявый и быстрый» или «басовитый и важный»"}
   ],
   "scenes": [
     {
       "background": один из ${JSON.stringify(BACKGROUNDS)},
-      "narration": "текст рассказчика для этой сцены, можно с репликами героев в кавычках, 8–16 слов",
-      "on_screen": ["a"],
-      "speaker": "id героя, который говорит в этой сцене, или null",
-      "actions": {"a": один из ${JSON.stringify(ACTIONS)}},
+      "on_screen": ["a", "b"],
+      "prop": один из ${JSON.stringify(PROPS)},
+      "actions": {"a": что делает герой, пока слушает, один из ${JSON.stringify(ACTIONS)}},
       "emotions": {"a": один из ${JSON.stringify(EMOTIONS)}},
-      "prop": один из ${JSON.stringify(PROPS)}
+      "lines": [
+        {"speaker": "id героя (или \\"narrator\\" для рассказчика)", "text": "реплика, 3–12 слов",
+         "action": что делает говорящий, один из ${JSON.stringify(ACTIONS)}, "emotion": один из ${JSON.stringify(EMOTIONS)}}
+      ]
     }
   ]
 }
-Правила: 1–3 героя, 5–7 сцен, в каждой сцене на экране 1–3 героя. Последняя сцена — смешная развязка.
-Действия и эмоции должны совпадать с тем, что происходит в тексте.`;
+Голоса (у каждого героя должен быть СВОЙ голос): ${voiceList}.
+Правила: 2–3 героя. 4–6 сцен. В каждой сцене 1–3 реплики, всего 8–14 реплик.
+Говорить могут только герои, которые есть на экране в этой сцене. Рассказчик — максимум одна короткая реплика в начале.
+Реплики короткие и смешные, герои обращаются друг к другу по имени. Последняя сцена — смешная развязка.
+Действия и эмоции должны совпадать с тем, что говорится.`;
 
   const json = await gemini(TEXT_MODELS, {
     contents: [{ role: 'user', parts: [{ text: prompt }] }],
@@ -102,34 +122,47 @@ ${redoComment ? `Пожелание автора к переделке: «${redo
 // Чиним ответ модели, если она где-то отступила от правил.
 export function normalizeScript(s) {
   const pick = (v, list, d) => (list.includes(v) ? v : d);
-  const characters = (s.characters || []).slice(0, 3).map((c, i) => ({
-    id: String(c.id || 'abc'[i]),
-    name: String(c.name || 'Герой').slice(0, 30),
-    kind: pick(c.kind, KINDS, KINDS[i % KINDS.length]),
-    color: /^#[0-9a-f]{6}$/i.test(c.color || '') ? c.color : ['#F4A261', '#8ECAE6', '#B5E48C'][i],
-  }));
+  const voiceNames = Object.keys(VOICES);
+  const used = new Set([NARRATOR_VOICE]);
+  const characters = (s.characters || []).slice(0, 3).map((c, i) => {
+    let voice = voiceNames.includes(c.voice) && !used.has(c.voice) ? c.voice : voiceNames.find((v) => !used.has(v));
+    used.add(voice);
+    return {
+      id: String(c.id || 'abc'[i]),
+      name: String(c.name || 'Герой').slice(0, 30),
+      kind: pick(c.kind, KINDS, KINDS[i % KINDS.length]),
+      color: /^#[0-9a-f]{6}$/i.test(c.color || '') ? c.color : ['#F4A261', '#8ECAE6', '#B5E48C'][i],
+      voice,
+      voice_style: String(c.voice_style || '').slice(0, 80),
+    };
+  });
   if (!characters.length) throw new Error('В сценарии нет героев');
   const ids = characters.map((c) => c.id);
 
-  const scenes = (s.scenes || []).slice(0, 8).map((sc) => {
+  const scenes = (s.scenes || []).slice(0, 7).map((sc) => {
     const on = (sc.on_screen || []).filter((id) => ids.includes(id)).slice(0, 3);
-    const on_screen = on.length ? on : [ids[0]];
+    const on_screen = on.length ? on : ids.slice(0, 2);
     const actions = {};
     const emotions = {};
     for (const id of on_screen) {
       actions[id] = pick(sc.actions?.[id], ACTIONS, 'idle');
       emotions[id] = pick(sc.emotions?.[id], EMOTIONS, 'happy');
     }
-    return {
-      background: pick(sc.background, BACKGROUNDS, 'meadow'),
-      narration: String(sc.narration || '').trim(),
-      on_screen,
-      speaker: on_screen.includes(sc.speaker) ? sc.speaker : null,
-      actions,
-      emotions,
-      prop: pick(sc.prop, PROPS, 'none'),
-    };
-  }).filter((sc) => sc.narration);
+    let lines = (sc.lines || []).slice(0, 4).map((l) => {
+      const speaker = on_screen.includes(l.speaker) ? l.speaker : 'narrator';
+      return {
+        speaker,
+        text: String(l.text || '').trim(),
+        action: pick(l.action, ACTIONS, 'talk'),
+        emotion: pick(l.emotion, EMOTIONS, 'happy'),
+      };
+    }).filter((l) => l.text);
+    // Старый формат (один текст на сцену) тоже понимаем.
+    if (!lines.length && sc.narration) {
+      lines = [{ speaker: on_screen.includes(sc.speaker) ? sc.speaker : 'narrator', text: String(sc.narration), action: 'talk', emotion: 'happy' }];
+    }
+    return { background: pick(sc.background, BACKGROUNDS, 'meadow'), on_screen, prop: pick(sc.prop, PROPS, 'none'), actions, emotions, lines };
+  }).filter((sc) => sc.lines.length);
   if (scenes.length < 2) throw new Error('В сценарии слишком мало сцен');
 
   return {
@@ -140,18 +173,27 @@ export function normalizeScript(s) {
   };
 }
 
-// Озвучка одной фразы. Возвращает «сырой» звук PCM 16 бит, 24000 Гц, моно.
-export async function speak(text, voice = process.env.GEMINI_TTS_VOICE || 'Puck') {
-  const json = await gemini(TTS_MODELS, {
-    contents: [{
-      role: 'user',
-      parts: [{ text: `Прочитай весело, бодро и в живом темпе, как добрый рассказчик детского мультика, меняя голос для реплик героев:\n${text}` }],
-    }],
+// Озвучка одной реплики своим голосом. Возвращает «сырой» звук PCM 16 бит, 24000 Гц, моно.
+const EMO_RU = { happy: 'весело', sad: 'грустно', surprised: 'удивлённо', angry: 'сердито, но смешно', sleepy: 'сонно' };
+export async function speak(text, voice = NARRATOR_VOICE, { style = '', emotion = 'happy', narrator = false } = {}) {
+  const how = narrator
+    ? 'как добрый рассказчик детского мультика, бодро'
+    : `${EMO_RU[emotion] || 'весело'}, как мультяшный персонаж${style ? ` (${style})` : ''}, живо и выразительно`;
+  const body = (v) => ({
+    contents: [{ role: 'user', parts: [{ text: `Скажи ${how}: ${text}` }] }],
     generationConfig: {
       responseModalities: ['AUDIO'],
-      speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: voice } } },
+      speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: v } } },
     },
   });
+  let json;
+  try {
+    json = await gemini(TTS_MODELS, body(voice));
+  } catch (e) {
+    if (voice === NARRATOR_VOICE) throw e;
+    console.warn(`Голос ${voice} не сработал, беру ${NARRATOR_VOICE}:`, e.message);
+    json = await gemini(TTS_MODELS, body(NARRATOR_VOICE));
+  }
   const data = json.candidates?.[0]?.content?.parts?.find((p) => p.inlineData)?.inlineData?.data;
   if (!data) throw new Error('Gemini не вернул звук');
   return Buffer.from(data, 'base64');

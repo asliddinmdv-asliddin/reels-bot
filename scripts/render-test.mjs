@@ -5,24 +5,33 @@ import { normalizeScript } from './gemini.mjs';
 import { buildTimeline, buildAudio, renderVideo } from './render.mjs';
 
 const script = normalizeScript({
-  title: 'Котик и упрямый мячик',
-  caption: 'Смешная история про котика Пуха! #мультики #длядетей',
+  title: 'Котик, Хрюша и упрямый мячик',
+  caption: 'Смешная история! #мультики #длядетей',
   characters: [
-    { id: 'a', name: 'Пух', kind: 'cat', color: '#F4A261' },
-    { id: 'b', name: 'Хрюша', kind: 'pig', color: '#FFAFCC' },
-    { id: 'c', name: 'Квак', kind: 'frog', color: '#80ED99' },
+    { id: 'a', name: 'Пух', kind: 'cat', color: '#F4A261', voice: 'Puck' },
+    { id: 'b', name: 'Хрюша', kind: 'pig', color: '#FFAFCC', voice: 'Leda' },
+    { id: 'c', name: 'Квак', kind: 'frog', color: '#80ED99', voice: 'Fenrir' },
   ],
   scenes: [
-    { background: 'meadow', narration: 'Жил-был котик Пух. Однажды он нашёл на лугу красный мячик!', on_screen: ['a'], speaker: 'a', actions: { a: 'talk' }, emotions: { a: 'surprised' }, prop: 'ball' },
-    { background: 'park', narration: '«Давай играть!» — крикнул Пух поросёнку Хрюше.', on_screen: ['a', 'b'], speaker: 'a', actions: { a: 'jump', b: 'dance' }, emotions: { a: 'happy', b: 'happy' }, prop: 'balloon' },
-    { background: 'pond', narration: 'Но мячик прыгнул прямо в пруд! Бульк!', on_screen: ['a', 'b', 'c'], actions: { a: 'fall', b: 'shake', c: 'laugh' }, emotions: { a: 'surprised', b: 'sad', c: 'happy' }, prop: 'none' },
-    { background: 'kitchen', narration: 'Лягушонок Квак принёс мячик обратно и сказал: «Ква-ква, держите!»', on_screen: ['c', 'a'], speaker: 'c', actions: { c: 'talk', a: 'run' }, emotions: { c: 'happy', a: 'happy' }, prop: 'cake' },
-    { background: 'bedroom', narration: 'А вечером все уснули, обнимая мячик.', on_screen: ['a', 'b'], actions: { a: 'sleep', b: 'sleep' }, emotions: { a: 'sleepy', b: 'sleepy' }, prop: 'star' },
+    { background: 'meadow', on_screen: ['a', 'b'], prop: 'ball', actions: { b: 'idle' }, emotions: { b: 'happy' },
+      lines: [
+        { speaker: 'a', text: 'Хрюша, смотри! Я нашёл волшебный мячик!', action: 'jump', emotion: 'surprised' },
+        { speaker: 'b', text: 'Ого! А что он умеет?', action: 'talk', emotion: 'surprised' },
+      ] },
+    { background: 'pond', on_screen: ['a', 'b', 'c'], prop: 'none', actions: { a: 'shake', b: 'idle', c: 'idle' }, emotions: { a: 'sad' },
+      lines: [
+        { speaker: 'c', text: 'Ква-ква! Он умеет прыгать в мой пруд!', action: 'laugh', emotion: 'happy' },
+        { speaker: 'a', text: 'Ой-ой, мой мячик!', action: 'fall', emotion: 'surprised' },
+      ] },
+    { background: 'bedroom', on_screen: ['a', 'b'], prop: 'star', actions: { b: 'sleep' }, emotions: { b: 'sleepy' },
+      lines: [
+        { speaker: 'narrator', text: 'А вечером все уснули, обнимая мячик.' },
+      ] },
   ],
 });
 
-const durations = script.scenes.map(() => Number(process.env.SCENE_SEC || 3));
-const pcm = durations.map((d) => Buffer.alloc(Math.floor(d * 24000) * 2));
+const durations = script.scenes.map((sc) => sc.lines.map(() => Number(process.env.LINE_SEC || 2.2)));
+const pcm = durations.map((sc) => sc.map((d) => Buffer.alloc(Math.floor(d * 24000) * 2)));
 await mkdir('out', { recursive: true });
 const timeline = buildTimeline(script, durations);
 await buildAudio(pcm, timeline, 'out/test.wav');
