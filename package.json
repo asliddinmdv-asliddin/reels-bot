@@ -5,7 +5,7 @@
   "type": "module",
   "description": "Автоматические детские мультики: Gemini -> озвучка -> монтаж -> проверка в Telegram -> Instagram и YouTube Shorts",
   "engines": {
-    "node": ">=20"
+    "node": ">=22"
   },
   "scripts": {
     "generate": "node scripts/generate.mjs",
