@@ -5,6 +5,7 @@ import path from 'node:path';
 import { db, getSetting, getVideo, updateVideo } from '../lib/supabase.js';
 import { reviewKeyboard, notify, escapeHtml, adminChatId } from '../lib/telegram.js';
 import { writeScript, speak, NARRATOR_VOICE } from './gemini.mjs';
+import { speakEdge } from './edge-tts.mjs';
 import { buildTimeline, buildAudio, renderVideo, pcmSeconds } from './render.mjs';
 
 const OUT = path.resolve('out');
@@ -43,21 +44,37 @@ async function main() {
     });
     console.log('Сценарий:', script.title, `(${script.scenes.length} сцен)`);
 
-    // 4. Озвучка: каждый герой своим голосом, реплика за репликой.
+    // 4. Озвучка: каждый герой своим голосом. Сначала Gemini (живее),
+    // если дневной лимит Gemini кончился — весь ролик озвучиваем голосами Edge.
     const byId = Object.fromEntries(script.characters.map((c) => [c.id, c]));
-    const pcm = [];
-    let n = 0;
-    const total = script.scenes.reduce((a, sc) => a + sc.lines.length, 0);
-    for (const sc of script.scenes) {
-      const scenePcm = [];
-      for (const ln of sc.lines) {
-        const ch = byId[ln.speaker];
-        scenePcm.push(await speak(ln.text, ch?.voice || NARRATOR_VOICE, {
-          style: ch?.voice_style, emotion: ln.emotion, narrator: !ch,
-        }));
-        console.log(`Озвучка ${++n}/${total}`);
+    const lines = script.scenes.flatMap((sc) => sc.lines);
+    const voiceAll = async (engine) => {
+      const out = [];
+      let n = 0;
+      for (const sc of script.scenes) {
+        const scenePcm = [];
+        for (const ln of sc.lines) {
+          const ch = byId[ln.speaker];
+          const voice = ch?.voice || NARRATOR_VOICE;
+          scenePcm.push(engine === 'edge'
+            ? await speakEdge(ln.text, voice)
+            : await speak(ln.text, voice, { style: ch?.voice_style, emotion: ln.emotion, narrator: !ch }));
+          console.log(`Озвучка (${engine}) ${++n}/${lines.length}`);
+        }
+        out.push(scenePcm);
       }
-      pcm.push(scenePcm);
+      return out;
+    };
+    let pcm;
+    if (process.env.TTS_ENGINE === 'edge') pcm = await voiceAll('edge');
+    else {
+      try {
+        pcm = await voiceAll('gemini');
+      } catch (e) {
+        if (!e.allUnavailable) throw e;
+        console.warn('Лимит озвучки Gemini на сегодня исчерпан, переключаюсь на голоса Edge');
+        pcm = await voiceAll('edge');
+      }
     }
     const timeline = buildTimeline(script, pcm.map((sc) => sc.map(pcmSeconds)));
     const audioPath = path.join(OUT, `${videoId}.wav`);

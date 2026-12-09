@@ -42,7 +42,10 @@ async function callModel(model, body, attempt = 1) {
   if ([400, 403, 404].includes(res.status) && /model|not found|not available|no longer|not supported/i.test(msg)) {
     throw new ModelUnavailable(`${model}: ${msg}`);
   }
-  if (res.status === 429 && /limit: 0\b/.test(msg)) throw new ModelUnavailable(`${model}: ${msg}`);
+  // Дневной лимит бесплатного тарифа исчерпан — ждать бессмысленно, берём следующую модель.
+  if (res.status === 429 && (/limit: 0\b/.test(msg) || /per day|PerDay|retry in \d+h/i.test(msg))) {
+    throw new ModelUnavailable(`${model}: дневной лимит исчерпан`);
+  }
   if ((res.status === 429 || res.status >= 500) && attempt < 6) {
     await sleep(15000 * attempt); // лимит запросов: ждём и пробуем ещё раз
     return callModel(model, body, attempt + 1);
@@ -65,7 +68,9 @@ async function gemini(models, body) {
       skipped.push(e.message);
     }
   }
-  throw new Error(`Ни одна модель Gemini не подошла:\n${skipped.join('\n')}`);
+  const err = new Error(`Ни одна модель Gemini не подошла:\n${skipped.join('\n')}`);
+  err.allUnavailable = true;
+  throw err;
 }
 
 export async function writeScript({ niche, style, insights, recentTopics, redoComment, previous }) {
