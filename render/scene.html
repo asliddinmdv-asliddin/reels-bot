@@ -1,0 +1,560 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<style>
+  @font-face { font-family: 'Nunito'; font-weight: 900;
+    src: url('../node_modules/@fontsource/nunito/files/nunito-cyrillic-900-normal.woff2') format('woff2');
+    unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116; }
+  @font-face { font-family: 'Nunito'; font-weight: 900;
+    src: url('../node_modules/@fontsource/nunito/files/nunito-latin-900-normal.woff2') format('woff2'); }
+  html, body { margin: 0; padding: 0; width: 1080px; height: 1920px; overflow: hidden; background: #000; }
+  #stage { position: relative; width: 1080px; height: 1920px; font-family: 'Nunito', 'DejaVu Sans', sans-serif; }
+  svg { position: absolute; inset: 0; }
+  #sub { position: absolute; left: 60px; right: 60px; top: 1560px; text-align: center;
+    font-weight: 900; font-size: 74px; line-height: 1.15; color: #fff;
+    -webkit-text-stroke: 14px #2b2140; paint-order: stroke fill; letter-spacing: 1px; }
+  #sub .w { display: inline-block; }
+  #flash { position: absolute; inset: 0; background: #fff; opacity: 0; }
+</style>
+</head>
+<body>
+<div id="stage">
+  <svg id="svg" width="1080" height="1920" viewBox="0 0 1080 1920" xmlns="http://www.w3.org/2000/svg"></svg>
+  <div id="sub"></div>
+  <div id="flash"></div>
+</div>
+<script>
+// ===================== помощники =====================
+const W = 1080, H = 1920, GROUND = 1500;
+const TAU = Math.PI * 2;
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const ease = (x) => 1 - Math.pow(1 - clamp(x, 0, 1), 3);
+const back = (x) => { x = clamp(x, 0, 1); const c = 1.7; return 1 + (c + 1) * Math.pow(x - 1, 3) + c * Math.pow(x - 1, 2); };
+function shade(hex, amt) {
+  const n = parseInt(hex.slice(1), 16);
+  let r = (n >> 16) & 255, g = (n >> 8) & 255, b = n & 255;
+  const f = (c) => Math.round(amt < 0 ? c * (1 + amt) : c + (255 - c) * amt);
+  return '#' + [f(r), f(g), f(b)].map((c) => clamp(c, 0, 255).toString(16).padStart(2, '0')).join('');
+}
+function rnd(seed) { // детерминированный «случай», чтобы кадры не дрожали
+  const x = Math.sin(seed * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x);
+}
+const OUT = 'stroke="#2b2140" stroke-width="7" stroke-linejoin="round" stroke-linecap="round"';
+
+// ===================== фоны =====================
+function cloud(x, y, s) {
+  return `<g transform="translate(${x},${y}) scale(${s})" fill="#fff" opacity="0.95">
+    <ellipse cx="0" cy="0" rx="90" ry="45"/><ellipse cx="-60" cy="10" rx="60" ry="35"/>
+    <ellipse cx="60" cy="12" rx="65" ry="35"/><ellipse cx="10" cy="-30" rx="55" ry="40"/></g>`;
+}
+function clouds(T, n = 3, y0 = 250) {
+  let s = '';
+  for (let i = 0; i < n; i++) {
+    const speed = 18 + i * 9;
+    const x = ((rnd(i) * 1400 + T * speed) % 1500) - 200;
+    s += cloud(x, y0 + i * 170 + rnd(i + 5) * 60, 0.8 + rnd(i + 9) * 0.6);
+  }
+  return s;
+}
+function sun(x, y, T) {
+  let rays = '';
+  for (let i = 0; i < 12; i++) {
+    const a = i * TAU / 12 + T * 0.3;
+    rays += `<line x1="${x + Math.cos(a) * 120}" y1="${y + Math.sin(a) * 120}" x2="${x + Math.cos(a) * 165}" y2="${y + Math.sin(a) * 165}" stroke="#FFD166" stroke-width="16" stroke-linecap="round"/>`;
+  }
+  return rays + `<circle cx="${x}" cy="${y}" r="100" fill="#FFD166" ${OUT}/>
+    <circle cx="${x - 32}" cy="${y - 10}" r="9" fill="#2b2140"/><circle cx="${x + 32}" cy="${y - 10}" r="9" fill="#2b2140"/>
+    <path d="M${x - 35} ${y + 25} Q${x} ${y + 55} ${x + 35} ${y + 25}" fill="none" ${OUT}/>`;
+}
+function sky(top, bottom, id) {
+  return `<defs><linearGradient id="${id}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${top}"/><stop offset="1" stop-color="${bottom}"/></linearGradient></defs>
+    <rect width="${W}" height="${H}" fill="url(#${id})"/>`;
+}
+function roundTree(x, y, s, c = '#4CAF50') {
+  return `<g transform="translate(${x},${y}) scale(${s})">
+    <rect x="-22" y="-160" width="44" height="170" rx="12" fill="#8D5A3B" ${OUT}/>
+    <circle cx="0" cy="-230" r="120" fill="${c}" ${OUT}/>
+    <circle cx="-40" cy="-260" r="22" fill="${shade(c, 0.25)}"/></g>`;
+}
+function pine(x, y, s, snow = false) {
+  const c = '#2E8B57';
+  return `<g transform="translate(${x},${y}) scale(${s})">
+    <rect x="-18" y="-60" width="36" height="70" fill="#7a4b2a" ${OUT}/>
+    <path d="M0 -420 L120 -180 L-120 -180 Z" fill="${c}" ${OUT}/>
+    <path d="M0 -330 L150 -60 L-150 -60 Z" fill="${c}" ${OUT}/>
+    ${snow ? `<path d="M0 -420 L40 -340 Q0 -320 -40 -340 Z" fill="#fff"/><path d="M-150 -60 Q0 -100 150 -60 L140 -75 Q0 -115 -140 -75Z" fill="#fff"/>` : ''}</g>`;
+}
+function flower(x, y, c, T, i) {
+  const sway = Math.sin(T * 2 + i) * 4;
+  return `<g transform="translate(${x},${y}) rotate(${sway})">
+    <line x1="0" y1="0" x2="0" y2="-50" stroke="#2f7d32" stroke-width="6"/>
+    ${[0, 1, 2, 3, 4].map((k) => `<circle cx="${Math.cos(k * TAU / 5) * 16}" cy="${-50 + Math.sin(k * TAU / 5) * 16}" r="12" fill="${c}"/>`).join('')}
+    <circle cx="0" cy="-50" r="10" fill="#FFD166"/></g>`;
+}
+
+const BACKGROUNDS = {
+  meadow(T) {
+    let f = '';
+    for (let i = 0; i < 14; i++) f += flower(40 + rnd(i) * 1000, 1560 + rnd(i + 20) * 330, ['#FF6B9A', '#FFD166', '#fff', '#9B5DE5'][i % 4], T, i);
+    return sky('#7cc8ff', '#d9f2ff', 'gm') + sun(860, 260, T) + clouds(T) +
+      `<path d="M0 1250 Q270 1050 560 1230 T1080 1180 V1920 H0Z" fill="#8BD46A" ${OUT}/>
+       <path d="M0 1450 Q300 1350 600 1450 T1080 1420 V1920 H0Z" fill="#6CC04A" ${OUT}/>` + f;
+  },
+  forest(T) {
+    let back = '', front = '';
+    for (let i = 0; i < 6; i++) back += pine(80 + i * 190, 1330, 0.8 + rnd(i) * 0.3);
+    front = roundTree(110, 1520, 1.15, '#3fa34d') + roundTree(980, 1540, 1.2, '#55b85f');
+    let shrooms = '';
+    for (let i = 0; i < 4; i++) {
+      const x = 200 + i * 230, y = 1700 + rnd(i) * 150;
+      shrooms += `<g transform="translate(${x},${y})"><rect x="-10" y="-40" width="20" height="40" fill="#fff6e0" ${OUT}/><path d="M-40 -38 Q0 -90 40 -38 Z" fill="#E63946" ${OUT}/><circle cx="-12" cy="-55" r="6" fill="#fff"/><circle cx="12" cy="-48" r="5" fill="#fff"/></g>`;
+    }
+    return sky('#a7e3c4', '#e8fff2', 'gf') + clouds(T, 2) + back +
+      `<rect x="0" y="1330" width="${W}" height="600" fill="#5DB14E" stroke="#2b2140" stroke-width="7"/>` + front + shrooms;
+  },
+  beach(T) {
+    let waves = '';
+    for (let k = 0; k < 3; k++) {
+      let d = `M-100 ${1300 + k * 60}`;
+      for (let x = -100; x <= 1180; x += 80) d += ` Q${x + 40} ${1300 + k * 60 + Math.sin(T * 2 + x / 90 + k) * 14 - 18} ${x + 80} ${1300 + k * 60}`;
+      waves += `<path d="${d}" fill="none" stroke="#fff" stroke-width="8" opacity="0.7"/>`;
+    }
+    return sky('#5ec8ff', '#c9f1ff', 'gb') + sun(200, 280, T) + clouds(T, 2) +
+      `<rect x="0" y="1180" width="${W}" height="400" fill="#2fa6e0"/>` + waves +
+      `<path d="M0 1460 Q540 1400 1080 1460 V1920 H0Z" fill="#F6D58E" ${OUT}/>
+       <g transform="translate(930,1520)"><path d="M0 0 Q30 -250 -20 -520" fill="none" stroke="#8D5A3B" stroke-width="40" stroke-linecap="round"/>
+       ${[-150, -60, 30, 120, 200].map((a) => `<path d="M-20 -520 q${Math.cos(a * Math.PI / 180) * 140} ${Math.sin(a * Math.PI / 180) * 80 - 40} ${Math.cos(a * Math.PI / 180) * 230} ${Math.sin(a * Math.PI / 180) * 160 + 40}" fill="none" stroke="#3fa34d" stroke-width="34" stroke-linecap="round"/>`).join('')}</g>
+       <circle cx="150" cy="1800" r="18" fill="#FF9F9F" ${OUT}/><circle cx="600" cy="1850" r="14" fill="#fff" ${OUT}/>`;
+  },
+  kitchen(T) {
+    let tiles = '';
+    for (let y = 0; y < 1500; y += 120) for (let x = 0; x < W; x += 120)
+      tiles += `<rect x="${x + 4}" y="${y + 4}" width="112" height="112" rx="10" fill="${(x + y) / 120 % 2 ? '#FFF1D6' : '#FFE4B8'}"/>`;
+    let floor = '';
+    for (let y = 1500; y < H; y += 105) for (let x = 0; x < W; x += 135)
+      floor += `<rect x="${x}" y="${y}" width="135" height="105" fill="${((x / 135) + (y - 1500) / 105) % 2 ? '#fff' : '#F28482'}"/>`;
+    const steam = [0, 1, 2].map((i) => `<path d="M${330 + i * 30} ${900 - ((T * 60 + i * 40) % 120)} q15 -30 0 -60" fill="none" stroke="#fff" stroke-width="10" stroke-linecap="round" opacity="0.8"/>`).join('');
+    return `<rect width="${W}" height="${H}" fill="#FFE4B8"/>` + tiles +
+      `<rect x="640" y="260" width="320" height="380" rx="20" fill="#9ee7ff" ${OUT}/>${clouds(T * 0.5, 1, 380).replace(/scale\([^)]+\)/, 'scale(0.6)')}
+       <line x1="800" y1="260" x2="800" y2="640" ${OUT}/><line x1="640" y1="450" x2="960" y2="450" ${OUT}/>
+       <rect x="0" y="1000" width="${W}" height="60" fill="#B5838D" ${OUT}/><rect x="0" y="1060" width="${W}" height="440" fill="#E5989B" ${OUT}/>
+       <rect x="280" y="930" width="160" height="75" rx="20" fill="#6D6875" ${OUT}/>` + steam + floor +
+      `<line x1="0" y1="1500" x2="${W}" y2="1500" ${OUT}/>`;
+  },
+  bedroom(T) {
+    let stars = '';
+    for (let i = 0; i < 8; i++) stars += `<circle cx="${130 + rnd(i) * 300}" cy="${300 + rnd(i + 3) * 300}" r="${5 + 4 * Math.abs(Math.sin(T * 2 + i))}" fill="#fff"/>`;
+    return `<rect width="${W}" height="${H}" fill="#CDB4DB"/>
+      <rect x="100" y="240" width="400" height="460" rx="24" fill="#22305a" ${OUT}/>${stars}
+      <circle cx="390" cy="360" r="60" fill="#FFF3B0"/><circle cx="415" cy="345" r="55" fill="#22305a"/>
+      <line x1="300" y1="240" x2="300" y2="700" ${OUT}/>
+      <rect x="600" y="1050" width="440" height="300" rx="30" fill="#A2D2FF" ${OUT}/>
+      <rect x="600" y="980" width="140" height="110" rx="40" fill="#fff" ${OUT}/>
+      <rect x="590" y="900" width="40" height="460" rx="15" fill="#8D5A3B" ${OUT}/>
+      <rect x="0" y="1500" width="${W}" height="420" fill="#B08968" stroke="#2b2140" stroke-width="7"/>
+      <ellipse cx="540" cy="1720" rx="420" ry="110" fill="#FFAFCC" ${OUT}/>`;
+  },
+  snow(T) {
+    let flakes = '';
+    for (let i = 0; i < 40; i++) {
+      const x = (rnd(i) * 1100 + Math.sin(T + i) * 30) % 1080;
+      const y = (rnd(i + 50) * 1920 + T * (60 + rnd(i + 7) * 60)) % 1920;
+      flakes += `<circle cx="${x}" cy="${y}" r="${5 + rnd(i + 2) * 7}" fill="#fff" opacity="0.9"/>`;
+    }
+    return sky('#9fc9ff', '#eaf4ff', 'gs') + clouds(T, 2) +
+      `<path d="M0 1250 Q300 1100 600 1260 T1080 1200 V1920 H0Z" fill="#f4f9ff" ${OUT}/>` +
+      pine(140, 1380, 0.9, true) + pine(950, 1400, 1.0, true) +
+      `<path d="M0 1470 Q540 1410 1080 1470 V1920 H0Z" fill="#ffffff" ${OUT}/>` + flakes;
+  },
+  park(T) {
+    return sky('#86d0ff', '#e0f5ff', 'gp') + sun(880, 240, T) + clouds(T) +
+      `<rect x="0" y="1300" width="${W}" height="620" fill="#7CCB5B" stroke="#2b2140" stroke-width="7"/>` +
+      roundTree(120, 1320, 1.0) + roundTree(320, 1300, 0.8, '#66BB6A') + roundTree(960, 1330, 1.05, '#43A047') +
+      `<g transform="translate(690,1330)"><rect x="-150" y="-80" width="300" height="25" rx="8" fill="#C97C5D" ${OUT}/><rect x="-150" y="-40" width="300" height="25" rx="8" fill="#C97C5D" ${OUT}/>
+       <rect x="-130" y="-20" width="18" height="40" fill="#555"/><rect x="112" y="-20" width="18" height="40" fill="#555"/></g>
+       <path d="M380 1920 Q520 1600 540 1330 L640 1330 Q700 1600 900 1920 Z" fill="#E9D8A6" ${OUT}/>`;
+  },
+  space(T) {
+    let stars = '';
+    for (let i = 0; i < 70; i++) stars += `<circle cx="${rnd(i) * W}" cy="${rnd(i + 99) * 1400}" r="${2 + rnd(i + 3) * 4}" fill="#fff" opacity="${0.4 + 0.6 * Math.abs(Math.sin(T * 1.5 + i))}"/>`;
+    let craters = '';
+    for (let i = 0; i < 6; i++) craters += `<ellipse cx="${100 + i * 180}" cy="${1620 + rnd(i) * 220}" rx="${50 + rnd(i + 4) * 40}" ry="18" fill="#9a8fb3" ${OUT}/>`;
+    return sky('#1b1446', '#3d2c8d', 'gx') + stars +
+      `<g transform="translate(250,${420 + Math.sin(T) * 15})"><circle r="120" fill="#FF8FAB" ${OUT}/><ellipse rx="200" ry="40" fill="none" stroke="#FFD166" stroke-width="16" transform="rotate(-15)"/></g>
+       <circle cx="880" cy="${760 + Math.cos(T) * 12}" r="60" fill="#8ECAE6" ${OUT}/>
+       <g transform="translate(${(T * 120) % 1400 - 200},1000) rotate(20)"><path d="M0 0 L70 0" stroke="#fff" stroke-width="6"/><circle cx="72" cy="0" r="8" fill="#FFD166"/></g>
+       <path d="M0 1460 Q540 1380 1080 1460 V1920 H0Z" fill="#c3b8dc" ${OUT}/>` + craters;
+  },
+  pond(T) {
+    let pads = '';
+    for (let i = 0; i < 4; i++) pads += `<ellipse cx="${250 + i * 180}" cy="${1300 + Math.sin(T * 1.5 + i) * 6 + (i % 2) * 40}" rx="55" ry="18" fill="#57CC99" ${OUT}/>`;
+    let reeds = '';
+    for (let i = 0; i < 7; i++) reeds += `<g transform="translate(${60 + i * 25},1320) rotate(${Math.sin(T * 2 + i) * 5})"><line x1="0" y1="0" x2="0" y2="-${180 + rnd(i) * 80}" stroke="#2f7d32" stroke-width="8"/><rect x="-9" y="-${200 + rnd(i) * 80}" width="18" height="50" rx="9" fill="#8D5A3B"/></g>`;
+    return sky('#8fd6ff', '#e6f8ff', 'gq') + sun(860, 260, T) + clouds(T, 2) +
+      `<rect x="0" y="1120" width="${W}" height="800" fill="#7CCB5B" stroke="#2b2140" stroke-width="7"/>
+       <ellipse cx="540" cy="1290" rx="470" ry="130" fill="#4EA8DE" ${OUT}/>` + pads + reeds +
+      `<rect x="0" y="1460" width="${W}" height="460" fill="#6CC04A" stroke="#2b2140" stroke-width="7"/>`;
+  },
+  city(T) {
+    const cols = ['#FFADAD', '#FFD6A5', '#CAFFBF', '#9BF6FF', '#BDB2FF', '#FFC6FF'];
+    let b = '';
+    for (let i = 0; i < 6; i++) {
+      const x = i * 185 - 20, h = 500 + rnd(i) * 350, y = 1360 - h;
+      b += `<rect x="${x}" y="${y}" width="170" height="${h}" rx="10" fill="${cols[i]}" ${OUT}/>`;
+      for (let wy = y + 40; wy < 1300; wy += 95) for (let wx = x + 25; wx < x + 150; wx += 60)
+        b += `<rect x="${wx}" y="${wy}" width="38" height="50" rx="6" fill="#fff9d6" stroke="#2b2140" stroke-width="4"/>`;
+    }
+    let stripes = '';
+    for (let x = -200; x < W + 200; x += 220) stripes += `<rect x="${x + ((T * 40) % 220)}" y="1765" width="120" height="22" rx="8" fill="#fff"/>`;
+    return sky('#8ecbff', '#e3f4ff', 'gc') + clouds(T, 2, 180) + b +
+      `<rect x="0" y="1360" width="${W}" height="160" fill="#d9d9d9" stroke="#2b2140" stroke-width="7"/>
+       <rect x="0" y="1520" width="${W}" height="400" fill="#6b6b80" stroke="#2b2140" stroke-width="7"/>` + stripes;
+  },
+};
+
+// ===================== герои =====================
+function eyes(c, e, t, look) {
+  const blink = (t % 3.2) > 3.05 ? 0.1 : 1;
+  let s = '';
+  for (const sx of [-1, 1]) {
+    const x = sx * 42, y = -315;
+    if (e.closed) {
+      s += `<path d="M${x - 24} ${y} Q${x} ${y + (e.happyClosed ? -22 : 14)} ${x + 24} ${y}" fill="none" ${OUT}/>`;
+      continue;
+    }
+    const big = e.big ? 1.25 : 1;
+    s += `<ellipse cx="${x}" cy="${y}" rx="${26 * big}" ry="${32 * big * blink}" fill="#fff" ${OUT}/>`;
+    if (blink > 0.5) s += `<circle cx="${x + look * 7}" cy="${y + 4}" r="${14 * big}" fill="#2b2140"/><circle cx="${x + look * 7 + 5}" cy="${y - 4}" r="5" fill="#fff"/>`;
+  }
+  if (e.brows) {
+    const [a, b] = e.brows; // наклон бровей
+    s += `<line x1="${-66}" y1="${-362 + a}" x2="${-22}" y2="${-362 + b}" ${OUT} stroke-width="9"/>
+          <line x1="${66}" y1="${-362 + a}" x2="${22}" y2="${-362 + b}" ${OUT} stroke-width="9"/>`;
+  }
+  return s;
+}
+function mouth(kind, emo, open) {
+  const y = kind === 'frog' ? -250 : -245;
+  if (open > 0.12) {
+    return `<ellipse cx="0" cy="${y + 8}" rx="${18 + open * 14}" ry="${8 + open * 26}" fill="#7a1f3d" ${OUT}/>
+            <ellipse cx="0" cy="${y + 18 + open * 10}" rx="${10 + open * 8}" ry="${5 + open * 8}" fill="#ff7b9c"/>`;
+  }
+  if (emo === 'sad') return `<path d="M-28 ${y + 14} Q0 ${y - 12} 28 ${y + 14}" fill="none" ${OUT}/>`;
+  if (emo === 'angry') return `<path d="M-26 ${y + 6} L26 ${y + 6}" fill="none" ${OUT}/>`;
+  if (emo === 'surprised') return `<ellipse cx="0" cy="${y + 6}" rx="16" ry="20" fill="#7a1f3d" ${OUT}/>`;
+  if (emo === 'sleepy') return `<ellipse cx="0" cy="${y + 6}" rx="10" ry="7" fill="#7a1f3d" ${OUT}/>`;
+  const w = kind === 'frog' ? 70 : 34;
+  return `<path d="M${-w} ${y} Q0 ${y + 34} ${w} ${y}" fill="none" ${OUT}/>`;
+}
+
+function character(c, st) {
+  const { t, action, emotion, speaking, facing } = st;
+  const col = c.color, dark = shade(col, -0.25), light = shade(col, 0.55);
+  const k = c.kind;
+
+  // эмоции -> глаза
+  const e = {};
+  if (emotion === 'surprised') { e.big = true; e.brows = [-14, -20]; }
+  if (emotion === 'sad') e.brows = [8, -8];
+  if (emotion === 'angry') e.brows = [-14, 10];
+  if (emotion === 'sleepy' || action === 'sleep') { e.closed = true; }
+  if (action === 'laugh') { e.closed = true; e.happyClosed = true; }
+
+  let open = 0;
+  if (speaking) open = Math.abs(Math.sin(t * 13)) * (0.6 + 0.4 * Math.sin(t * 5.3));
+  if (action === 'laugh') open = 0.6 + 0.4 * Math.abs(Math.sin(t * 16));
+  if (emotion === 'surprised' && !speaking) open = 0;
+
+  // руки
+  let armUp = 0;
+  if (action === 'dance' || action === 'laugh') armUp = 0.6 + 0.4 * Math.sin(t * 8);
+  if (action === 'jump') armUp = 0.9;
+  if (action === 'talk' || speaking) armUp = 0.25 + 0.25 * Math.sin(t * 4);
+  if (action === 'fall') armUp = 1;
+  const arm = (sx) => {
+    const ang = sx * (20 + armUp * 110);
+    const isWing = k === 'chick' || k === 'owl';
+    return `<g transform="translate(${sx * 95},-170) rotate(${ang})">
+      <ellipse cx="0" cy="45" rx="${isWing ? 34 : 26}" ry="${isWing ? 60 : 52}" fill="${isWing ? dark : col}" ${OUT}/></g>`;
+  };
+
+  // уши и то, что сзади головы
+  let behind = '', front = '', tail = '';
+  const tri = (x, y, w, h, fill, rot = 0) =>
+    `<path transform="rotate(${rot} ${x} ${y})" d="M${x - w} ${y} L${x} ${y - h} L${x + w} ${y} Z" fill="${fill}" ${OUT}/>`;
+  const whiskers = `<g ${OUT} stroke-width="5">
+      <line x1="-60" y1="-265" x2="-125" y2="-280"/><line x1="-60" y1="-255" x2="-125" y2="-250"/>
+      <line x1="60" y1="-265" x2="125" y2="-280"/><line x1="60" y1="-255" x2="125" y2="-250"/></g>`;
+  const wag = Math.sin(t * 6) * 15;
+  switch (k) {
+    case 'cat':
+      behind = tri(-70, -360, 45, 90, col, -12) + tri(70, -360, 45, 90, col, 12) + tri(-70, -368, 22, 52, '#ffb3c6', -12) + tri(70, -368, 22, 52, '#ffb3c6', 12);
+      front = `<path d="M-12 -278 L12 -278 L0 -264 Z" fill="#ff7b9c" ${OUT}/>` + whiskers;
+      tail = `<path d="M90 -90 Q200 ${-120 + wag} 170 ${-260 + wag}" fill="none" stroke="#2b2140" stroke-width="44" stroke-linecap="round"/><path d="M90 -90 Q200 ${-120 + wag} 170 ${-260 + wag}" fill="none" stroke="${col}" stroke-width="30" stroke-linecap="round"/>`;
+      break;
+    case 'dog':
+      behind = `<ellipse cx="-110" cy="-290" rx="36" ry="80" fill="${dark}" transform="rotate(${18 + wag * 0.3} -110 -330)" ${OUT}/><ellipse cx="110" cy="-290" rx="36" ry="80" fill="${dark}" transform="rotate(${-18 - wag * 0.3} 110 -330)" ${OUT}/>`;
+      front = `<ellipse cx="0" cy="-272" rx="22" ry="15" fill="#2b2140"/>`;
+      tail = `<path d="M95 -100 Q170 ${-160 + wag} 150 ${-210 + wag}" fill="none" stroke="#2b2140" stroke-width="40" stroke-linecap="round"/><path d="M95 -100 Q170 ${-160 + wag} 150 ${-210 + wag}" fill="none" stroke="${col}" stroke-width="26" stroke-linecap="round"/>`;
+      break;
+    case 'bunny':
+      behind = `<ellipse cx="-45" cy="-470" rx="32" ry="105" fill="${col}" transform="rotate(${-8 + Math.sin(t * 3) * 4} -45 -390)" ${OUT}/><ellipse cx="45" cy="-470" rx="32" ry="105" fill="${col}" transform="rotate(${8 - Math.sin(t * 3) * 4} 45 -390)" ${OUT}/>
+        <ellipse cx="-45" cy="-470" rx="14" ry="75" fill="#ffb3c6" transform="rotate(${-8 + Math.sin(t * 3) * 4} -45 -390)"/><ellipse cx="45" cy="-470" rx="14" ry="75" fill="#ffb3c6" transform="rotate(${8 - Math.sin(t * 3) * 4} 45 -390)"/>`;
+      front = `<ellipse cx="0" cy="-276" rx="12" ry="9" fill="#ff7b9c" ${OUT} stroke-width="4"/><rect x="-14" y="-238" width="13" height="18" rx="3" fill="#fff" ${OUT} stroke-width="4"/><rect x="1" y="-238" width="13" height="18" rx="3" fill="#fff" ${OUT} stroke-width="4"/>`;
+      tail = `<circle cx="105" cy="-90" r="34" fill="#fff" ${OUT}/>`;
+      break;
+    case 'bear':
+      behind = `<circle cx="-85" cy="-395" r="40" fill="${col}" ${OUT}/><circle cx="85" cy="-395" r="40" fill="${col}" ${OUT}/><circle cx="-85" cy="-395" r="20" fill="${light}"/><circle cx="85" cy="-395" r="20" fill="${light}"/>`;
+      front = `<ellipse cx="0" cy="-255" rx="58" ry="42" fill="${light}" ${OUT} stroke-width="5"/><ellipse cx="0" cy="-278" rx="20" ry="13" fill="#2b2140"/>`;
+      break;
+    case 'fox':
+      behind = tri(-72, -355, 42, 110, col, -15) + tri(72, -355, 42, 110, col, 15) + tri(-72, -362, 20, 60, '#2b2140', -15) + tri(72, -362, 20, 60, '#2b2140', 15);
+      front = `<path d="M-110 -300 Q-60 -200 0 -205 Q60 -200 110 -300 Q60 -250 0 -255 Q-60 -250 -110 -300Z" fill="#fff"/><ellipse cx="0" cy="-275" rx="16" ry="11" fill="#2b2140"/>`;
+      tail = `<path d="M80 -80 Q260 ${-80 + wag} 210 ${-280 + wag}" fill="none" stroke="#2b2140" stroke-width="84" stroke-linecap="round"/><path d="M80 -80 Q260 ${-80 + wag} 210 ${-280 + wag}" fill="none" stroke="${col}" stroke-width="70" stroke-linecap="round"/><circle cx="210" cy="${-280 + wag}" r="34" fill="#fff"/>`;
+      break;
+    case 'frog':
+      behind = `<circle cx="-62" cy="-400" r="52" fill="${col}" ${OUT}/><circle cx="62" cy="-400" r="52" fill="${col}" ${OUT}/>`;
+      front = `<circle cx="-75" cy="-262" r="14" fill="#ff9fb3" opacity="0.8"/><circle cx="75" cy="-262" r="14" fill="#ff9fb3" opacity="0.8"/>`;
+      break;
+    case 'pig':
+      behind = tri(-75, -370, 35, 60, col, -25) + tri(75, -370, 35, 60, col, 25);
+      front = `<ellipse cx="0" cy="-272" rx="40" ry="28" fill="${light}" ${OUT}/><ellipse cx="-13" cy="-272" rx="7" ry="10" fill="#2b2140"/><ellipse cx="13" cy="-272" rx="7" ry="10" fill="#2b2140"/>`;
+      tail = `<path d="M100 -110 q40 -10 30 -40 q-10 -25 -30 -5 q-15 20 20 30 q30 5 40 -20" fill="none" ${OUT} stroke-width="10" stroke="${dark}"/>`;
+      break;
+    case 'chick':
+      behind = `<ellipse cx="-12" cy="-430" rx="12" ry="32" fill="${col}" transform="rotate(-25 -12 -410)" ${OUT}/><ellipse cx="12" cy="-435" rx="12" ry="34" fill="${col}" transform="rotate(20 12 -410)" ${OUT}/>`;
+      front = `<path d="M-26 -275 L26 -275 L0 ${-245 + (open > 0.12 ? 18 : 0)} Z" fill="#FF9F1C" ${OUT}/>`;
+      break;
+    case 'mouse':
+      behind = `<circle cx="-100" cy="-395" r="62" fill="${col}" ${OUT}/><circle cx="100" cy="-395" r="62" fill="${col}" ${OUT}/><circle cx="-100" cy="-395" r="38" fill="#ffb3c6"/><circle cx="100" cy="-395" r="38" fill="#ffb3c6"/>`;
+      front = `<circle cx="0" cy="-275" r="13" fill="#ff7b9c" ${OUT} stroke-width="4"/>` + whiskers;
+      tail = `<path d="M95 -60 Q220 ${-40 + wag} 230 ${-170 + wag}" fill="none" stroke="#ff9fb3" stroke-width="12" stroke-linecap="round"/>`;
+      break;
+    case 'owl':
+      behind = tri(-80, -385, 30, 70, dark, -20) + tri(80, -385, 30, 70, dark, 20);
+      front = `<path d="M-20 -280 L20 -280 L0 -248 Z" fill="#FF9F1C" ${OUT}/>`;
+      break;
+  }
+
+  const hideMouth = k === 'chick' || k === 'owl';
+  const look = facing;
+  const owlRings = k === 'owl' ? `<circle cx="-42" cy="-315" r="50" fill="${light}" ${OUT}/><circle cx="42" cy="-315" r="50" fill="${light}" ${OUT}/>` : '';
+
+  const body = `
+    ${tail}
+    <ellipse cx="-50" cy="-10" rx="48" ry="24" fill="${dark}" ${OUT}/>
+    <ellipse cx="50" cy="-10" rx="48" ry="24" fill="${dark}" ${OUT}/>
+    ${arm(-1)}${arm(1)}
+    <ellipse cx="0" cy="-125" rx="112" ry="118" fill="${col}" ${OUT}/>
+    <ellipse cx="0" cy="-110" rx="70" ry="78" fill="${light}"/>
+    ${behind}
+    <ellipse cx="0" cy="-305" rx="${k === 'frog' ? 135 : 118}" ry="${k === 'frog' ? 100 : 112}" fill="${col}" ${OUT}/>
+    ${owlRings}
+    ${k === 'frog' ? frogEyes(t, e, look) : eyes(c, e, t, look)}
+    ${k !== 'frog' ? `<circle cx="-82" cy="-262" r="16" fill="#ff9fb3" opacity="0.75"/><circle cx="82" cy="-262" r="16" fill="#ff9fb3" opacity="0.75"/>` : ''}
+    ${front}
+    ${hideMouth ? '' : mouth(k, emotion, open)}`;
+  return body;
+}
+function frogEyes(t, e, look) {
+  const blink = (t % 3.4) > 3.25 ? 0.1 : 1;
+  let s = '';
+  for (const sx of [-1, 1]) {
+    const x = sx * 62, y = -400;
+    if (e.closed) { s += `<path d="M${x - 26} ${y} Q${x} ${y + (e.happyClosed ? -22 : 14)} ${x + 26} ${y}" fill="none" ${OUT}/>`; continue; }
+    s += `<circle cx="${x}" cy="${y}" r="${34 * (e.big ? 1.15 : 1)}" fill="#fff" ${OUT} transform="scale(1 ${blink})" transform-origin="${x} ${y}"/>`;
+    if (blink > 0.5) s += `<circle cx="${x + look * 8}" cy="${y + 4}" r="16" fill="#2b2140"/><circle cx="${x + look * 8 + 5}" cy="${y - 4}" r="5" fill="#fff"/>`;
+  }
+  return s;
+}
+
+// Движение героя целиком (прыжки, танцы, падения…)
+function placeCharacter(c, st, x, scale) {
+  const { t, action } = st;
+  let dx = 0, dy = 0, rot = 0, sx = 1, sy = 1, extra = '';
+  let facing = st.facing;
+  switch (action) {
+    case 'idle': case 'talk':
+      dy = -Math.abs(Math.sin(t * 3)) * 6; sy = 1 + Math.sin(t * 6) * 0.015; sx = 2 - sy; break;
+    case 'jump': {
+      const p = (t % 0.9) / 0.9;
+      dy = -260 * 4 * p * (1 - p);
+      const land = p < 0.12 ? 1 - p / 0.12 : 0;
+      sy = 1 - 0.18 * land + (p > 0.2 && p < 0.8 ? 0.06 : 0); sx = 2 - sy; break;
+    }
+    case 'dance':
+      rot = Math.sin(t * 6) * 12; dx = Math.sin(t * 3) * 30; dy = -Math.abs(Math.sin(t * 6)) * 30; break;
+    case 'spin':
+      sx = Math.cos(t * TAU * 1.1); if (Math.abs(sx) < 0.08) sx = 0.08 * Math.sign(sx || 1); dy = -Math.abs(Math.sin(t * 3.4)) * 40; break;
+    case 'shake':
+      dx = Math.sin(t * 55) * 10; rot = Math.sin(t * 40) * 3; break;
+    case 'run': {
+      dx = Math.sin(t * 1.6) * 230; facing = Math.cos(t * 1.6) >= 0 ? 1 : -1;
+      dy = -Math.abs(Math.sin(t * 14)) * 30; rot = facing * 8;
+      extra = [0, 1, 2].map((i) => `<line x1="${-facing * (130 + i * 10)}" y1="${-120 - i * 50}" x2="${-facing * (230 + i * 20)}" y2="${-120 - i * 50}" stroke="#fff" stroke-width="10" stroke-linecap="round" opacity="0.8"/>`).join('');
+      break;
+    }
+    case 'fall': {
+      const p = ease(t / 0.5);
+      rot = 85 * p * (st.facing || 1); dy = 0;
+      const stars = [0, 1, 2].map((i) => {
+        const a = t * 3 + i * TAU / 3;
+        return `<text x="${Math.cos(a) * 90}" y="${-470 + Math.sin(a) * 25}" font-size="54" text-anchor="middle">⭐</text>`;
+      }).join('');
+      extra = p > 0.9 ? `<g transform="rotate(${-rot})">${stars}</g>` : '';
+      break;
+    }
+    case 'sleep': {
+      sy = 1 + Math.sin(t * 2) * 0.03; sx = 2 - sy;
+      extra = [0, 1, 2].map((i) => {
+        const p = ((t * 0.5 + i / 3) % 1);
+        return `<text x="${120 + p * 80}" y="${-420 - p * 200}" font-size="${50 + p * 40}" font-weight="900" fill="#fff" stroke="#2b2140" stroke-width="5" paint-order="stroke" opacity="${1 - p}" font-family="Nunito">Z</text>`;
+      }).join('');
+      break;
+    }
+    case 'laugh':
+      dy = -Math.abs(Math.sin(t * 16)) * 14; rot = Math.sin(t * 8) * 5; break;
+  }
+  const flip = facing < 0 ? -1 : 1;
+  const inner = character(c, { ...st, facing: 1 });
+  return `<g transform="translate(${x + dx},${GROUND + dy}) scale(${scale}) rotate(${rot})">
+    <ellipse cx="0" cy="${-dy / scale + 6}" rx="${120 - Math.min(60, -dy / 6)}" ry="22" fill="#000" opacity="0.15" transform="rotate(${-rot})"/>
+    <g transform="scale(${sx * flip},${sy})">${inner}</g>${extra}</g>`;
+}
+
+// ===================== предметы =====================
+function prop(name, t, x) {
+  const y = GROUND;
+  switch (name) {
+    case 'ball': {
+      const p = (t % 1) ; const h = 220 * 4 * p * (1 - p);
+      return `<g transform="translate(${x},${y - 55 - h}) rotate(${t * 200})"><circle r="55" fill="#FF595E" ${OUT}/><path d="M-55 0 Q0 -30 55 0" fill="none" stroke="#fff" stroke-width="12"/><path d="M-55 0 Q0 30 55 0" fill="none" stroke="#FFCA3A" stroke-width="12"/></g>`;
+    }
+    case 'cake':
+      return `<g transform="translate(${x},${y})"><rect x="-90" y="-110" width="180" height="110" rx="20" fill="#FFC6FF" ${OUT}/><path d="M-90 -80 q22 25 45 0 q22 25 45 0 q22 25 45 0 q22 25 45 0" fill="none" stroke="#fff" stroke-width="12"/>
+        <rect x="-8" y="-170" width="16" height="60" fill="#9BF6FF" ${OUT} stroke-width="5"/><ellipse cx="0" cy="${-185 + Math.sin(t * 20) * 3}" rx="10" ry="18" fill="#FFCA3A"/></g>`;
+    case 'apple':
+      return `<g transform="translate(${x},${y - 60 - Math.abs(Math.sin(t * 3)) * 10})"><circle cx="-22" r="50" fill="#E63946" ${OUT}/><circle cx="22" r="50" fill="#E63946" ${OUT}/><circle cx="-5" r="44" fill="#E63946"/><rect x="-4" y="-75" width="8" height="30" fill="#7a4b2a"/><ellipse cx="22" cy="-62" rx="22" ry="11" fill="#57CC99" ${OUT} stroke-width="4"/></g>`;
+    case 'balloon': {
+      const by = y - 720 + Math.sin(t * 2) * 25, bx = x + Math.sin(t * 1.3) * 20;
+      return `<path d="M${bx} ${by + 95} Q${x - 30} ${y - 400} ${x} ${y - 260}" fill="none" stroke="#2b2140" stroke-width="4"/><ellipse cx="${bx}" cy="${by}" rx="75" ry="95" fill="#9B5DE5" ${OUT}/><ellipse cx="${bx - 25}" cy="${by - 35}" rx="16" ry="26" fill="#fff" opacity="0.6"/>`;
+    }
+    case 'umbrella':
+      return `<g transform="translate(${x},${y - 620}) rotate(${Math.sin(t * 2) * 6})"><path d="M-170 0 Q0 -170 170 0 Q127 -25 85 0 Q42 -25 0 0 Q-42 -25 -85 0 Q-127 -25 -170 0Z" fill="#F15BB5" ${OUT}/><line x1="0" y1="0" x2="0" y2="260" ${OUT}/><path d="M0 260 q0 30 -30 30" fill="none" ${OUT}/></g>`;
+    case 'gift':
+      return `<g transform="translate(${x},${y}) rotate(${Math.sin(t * 9) * 3})"><rect x="-85" y="-150" width="170" height="150" rx="10" fill="#00BBF9" ${OUT}/><rect x="-14" y="-150" width="28" height="150" fill="#FEE440"/><rect x="-95" y="-175" width="190" height="40" rx="10" fill="#00A6E0" ${OUT}/>
+        <ellipse cx="-35" cy="-195" rx="38" ry="22" fill="#FEE440" ${OUT}/><ellipse cx="35" cy="-195" rx="38" ry="22" fill="#FEE440" ${OUT}/></g>`;
+    case 'star':
+      return `<g transform="translate(${x},${y - 750 + Math.sin(t * 2) * 30}) rotate(${t * 40}) scale(${1 + Math.sin(t * 5) * 0.08})"><path d="M0 -90 L26 -28 L92 -28 L40 12 L58 78 L0 40 L-58 78 L-40 12 L-92 -28 L-26 -28Z" fill="#FFD166" ${OUT}/></g>`;
+    case 'bucket':
+      return `<g transform="translate(${x},${y})"><path d="M-75 -140 L75 -140 L60 0 L-60 0Z" fill="#4CC9F0" ${OUT}/><path d="M-75 -140 Q0 -250 75 -140" fill="none" ${OUT}/><ellipse cx="0" cy="-140" rx="75" ry="16" fill="#3a86ff" ${OUT}/></g>`;
+  }
+  return '';
+}
+
+// ===================== сборка кадра =====================
+let DATA = null;
+window.setup = (data) => { DATA = data; return document.fonts.ready.then(() => true); };
+
+function layout(n) {
+  if (n === 1) return { xs: [540], s: 1.05 };
+  if (n === 2) return { xs: [300, 780], s: 0.92 };
+  return { xs: [200, 540, 880], s: 0.72 };
+}
+
+function drawScene(sc, local, T, pop) {
+  const chars = sc.on_screen.map((id) => DATA.characters.find((c) => c.id === id));
+  const { xs, s } = layout(chars.length);
+  let out = BACKGROUNDS[sc.background](T);
+  // предмет
+  if (sc.prop && sc.prop !== 'none') {
+    const px = chars.length === 1 ? 870 : chars.length === 2 ? 540 : 370;
+    const behind = ['balloon', 'umbrella', 'star'].includes(sc.prop);
+    const propX = sc.prop === 'balloon' || sc.prop === 'umbrella' ? xs[0] + (sc.prop === 'balloon' ? 150 : 0) : px;
+    const p = prop(sc.prop, local, propX);
+    if (behind) out += p;
+    var propFront = behind ? '' : `<g transform="translate(${propX},${GROUND + 20}) scale(0.85) translate(${-propX},${-GROUND})">${p}</g>`;
+  }
+  chars.forEach((c, i) => {
+    const facing = chars.length === 1 ? 1 : (xs[i] < 540 ? 1 : xs[i] > 540 ? -1 : 1);
+    const delay = i * 0.08;
+    const sc2 = s * back((local - delay) / 0.35 * pop + (1 - pop));
+    out += placeCharacter(c, {
+      t: local + i * 0.37, action: sc.actions[c.id] || 'idle', emotion: sc.emotions[c.id] || 'happy',
+      speaking: sc.speaker === c.id || (sc.actions[c.id] === 'talk'), facing,
+    }, xs[i], Math.max(0.001, sc2));
+  });
+  out += propFront || '';
+  return out;
+}
+
+function titleCard(local, T) {
+  let out = BACKGROUNDS.meadow(T);
+  const n = DATA.characters.length;
+  const { xs, s } = layout(n);
+  DATA.characters.forEach((c, i) => {
+    const sc = s * back((local - 0.15 - i * 0.12) / 0.4);
+    out += placeCharacter(c, { t: local + i * 0.3, action: 'jump', emotion: 'happy', speaking: false, facing: 1 }, xs[i], Math.max(0.001, sc));
+  });
+  const ts = back(local / 0.5);
+  const words = DATA.title;
+  out += `<g transform="translate(540,560) scale(${ts}) rotate(${Math.sin(T * 2) * 2})">
+    <rect x="-470" y="-190" width="940" height="330" rx="60" fill="#fff" ${OUT} stroke-width="10"/>
+    <foreignObject x="-440" y="-170" width="880" height="290"><div xmlns="http://www.w3.org/1999/xhtml" style="height:290px;display:flex;align-items:center;justify-content:center;text-align:center;font:900 ${words.length > 28 ? 72 : 88}px Nunito, sans-serif;color:#F15BB5;line-height:1.05">${escapeHtml(words)}</div></foreignObject></g>`;
+  return out;
+}
+
+function outroCard(local, T) {
+  let out = BACKGROUNDS.meadow(T);
+  const { xs, s } = layout(DATA.characters.length);
+  DATA.characters.forEach((c, i) => {
+    out += placeCharacter(c, { t: local + i * 0.3, action: 'dance', emotion: 'happy', speaking: false, facing: 1 }, xs[i], s);
+  });
+  const ts = back(local / 0.45);
+  out += `<g transform="translate(540,560) scale(${ts})">
+    <rect x="-440" y="-150" width="880" height="260" rx="60" fill="#F15BB5" ${OUT} stroke-width="10"/>
+    <text x="0" y="-20" text-anchor="middle" font-family="Nunito" font-weight="900" font-size="92" fill="#fff">Подпишись!</text>
+    <text x="0" y="70" text-anchor="middle" font-family="Nunito" font-weight="900" font-size="54" fill="#fff">Новые мультики каждый день</text></g>
+    <text x="540" y="${880 + Math.sin(T * 8) * 10}" text-anchor="middle" font-size="130" transform="rotate(${Math.sin(T * 10) * 15} 540 830)">🔔</text>`;
+  return out;
+}
+
+function escapeHtml(s) { return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
+
+// главная функция: нарисовать кадр для момента T (секунды)
+window.renderAt = (T) => {
+  const tl = DATA.timeline;
+  let seg = tl[tl.length - 1];
+  for (const s of tl) if (T >= s.start && T < s.end) { seg = s; break; }
+  const local = T - seg.start;
+  let svg = '';
+  if (seg.type === 'title') svg = titleCard(local, T);
+  else if (seg.type === 'outro') svg = outroCard(local, T);
+  else {
+    const sc = DATA.scenes[seg.index];
+    const zoom = 1 + 0.035 * (local / Math.max(1, seg.end - seg.start));
+    svg = `<g transform="translate(540,1300) scale(${zoom}) translate(-540,-1300)">${drawScene(sc, local, T, 1)}</g>`;
+  }
+  document.getElementById('svg').innerHTML = svg;
+
+  // субтитры
+  const sub = document.getElementById('sub');
+  let text = '';
+  if (seg.type === 'scene' && seg.subs) {
+    for (const c of seg.subs) if (T >= c.start && T < c.end) { text = c.text; var cs = c; break; }
+  }
+  if (text) {
+    const p = clamp((T - cs.start) / 0.15, 0, 1);
+    sub.style.transform = `scale(${0.85 + 0.15 * back(p)})`;
+    sub.innerHTML = escapeHtml(text);
+  } else sub.innerHTML = '';
+
+  // вспышка при смене сцены
+  const since = T - seg.start;
+  document.getElementById('flash').style.opacity = seg.type === 'scene' && since < 0.18 ? (0.55 * (1 - since / 0.18)).toFixed(3) : 0;
+  return true;
+};
+</script>
+</body>
+</html>

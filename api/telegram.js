@@ -1,0 +1,153 @@
+// Шаг 5 схемы: сюда Telegram присылает нажатия кнопок и сообщения.
+import { db, getVideo, updateVideo, getSetting, setSetting } from '../lib/supabase.js';
+import { tg, notify, adminChatId, escapeHtml } from '../lib/telegram.js';
+import { startRender } from '../lib/github.js';
+import { publishNext } from '../lib/publish.js';
+
+const HELP =
+  'Команды:\n' +
+  '/new — сделать новый мультик прямо сейчас\n' +
+  '/queue — что сейчас в очереди\n' +
+  '/publish — опубликовать следующий одобренный ролик сейчас\n' +
+  '/cancel — отменить ввод комментария';
+
+export default async function handler(req, res) {
+  if (req.method !== 'POST') return res.status(200).send('ok');
+
+  const secret = process.env.TELEGRAM_WEBHOOK_SECRET;
+  if (secret && req.headers['x-telegram-bot-api-secret-token'] !== secret) {
+    return res.status(401).send('unauthorized');
+  }
+
+  try {
+    const update = req.body || {};
+    if (update.callback_query) await onButton(update.callback_query);
+    else if (update.message) await onMessage(update.message);
+  } catch (e) {
+    console.error(e);
+    await notify(`⚠️ Ошибка бота: ${escapeHtml(e.message)}`).catch(() => {});
+  }
+  res.status(200).send('ok');
+}
+
+function isAdmin(chatId) {
+  return String(chatId) === String(adminChatId());
+}
+
+async function onMessage(msg) {
+  const chatId = msg.chat.id;
+  const text = (msg.text || '').trim();
+
+  if (!isAdmin(chatId)) {
+    // Чужим отвечаем только их chat id, чтобы ты смог узнать свой при настройке.
+    if (text.startsWith('/start')) {
+      await tg('sendMessage', {
+        chat_id: chatId,
+        text: `Твой chat id: ${chatId}\nДобавь его в Vercel как TELEGRAM_ADMIN_CHAT_ID.`,
+      });
+    }
+    return;
+  }
+
+  if (text.startsWith('/start') || text.startsWith('/help')) {
+    return notify(`Привет! Я делаю мультики и присылаю их на проверку.\n\n${HELP}`);
+  }
+
+  if (text.startsWith('/new')) {
+    await startRender();
+    return notify('🎬 Запустил новый мультик. Пришлю его минут через 5–10.');
+  }
+
+  if (text.startsWith('/queue')) {
+    const { data } = await db().from('videos').select('status');
+    const counts = {};
+    for (const r of data || []) counts[r.status] = (counts[r.status] || 0) + 1;
+    const names = {
+      generating: 'делается', pending: 'ждёт проверки', approved: 'ждёт публикации',
+      redo: 'переделывается', published: 'опубликовано', rejected: 'удалено', failed: 'ошибка',
+    };
+    const lines = Object.entries(counts).map(([k, v]) => `${names[k] || k}: ${v}`);
+    return notify(lines.length ? lines.join('\n') : 'Пока пусто. Отправь /new');
+  }
+
+  if (text.startsWith('/publish')) {
+    await notify('🚀 Публикую…');
+    await publishNext();
+    return;
+  }
+
+  if (text.startsWith('/cancel')) {
+    await setSetting('awaiting_redo', '');
+    return notify('Ок, отменил.');
+  }
+
+  // Если бот ждёт комментарий для переделки, этот текст и есть комментарий.
+  const awaiting = await getSetting('awaiting_redo', '');
+  if (awaiting) {
+    await setSetting('awaiting_redo', '');
+    await redo(Number(awaiting), text);
+    return;
+  }
+
+  return notify(HELP);
+}
+
+async function onButton(cb) {
+  const chatId = cb.message?.chat?.id;
+  if (!isAdmin(chatId)) {
+    return tg('answerCallbackQuery', { callback_query_id: cb.id, text: 'Нет доступа' });
+  }
+
+  const [action, idStr] = String(cb.data || '').split(':');
+  const id = Number(idStr);
+  const video = await getVideo(id);
+  const removeButtons = () =>
+    tg('editMessageReplyMarkup', {
+      chat_id: chatId,
+      message_id: cb.message.message_id,
+      reply_markup: { inline_keyboard: [] },
+    }).catch(() => {});
+
+  if (action === 'approve') {
+    if (video.status !== 'pending') {
+      return tg('answerCallbackQuery', { callback_query_id: cb.id, text: 'Этот ролик уже обработан' });
+    }
+    await updateVideo(id, { status: 'approved' });
+    await tg('answerCallbackQuery', { callback_query_id: cb.id, text: 'Принято!' });
+    await removeButtons();
+    return notify(`✅ «${escapeHtml(video.topic)}» в очереди. Выйдет в ближайшие 08:00 или 20:00.`);
+  }
+
+  if (action === 'reject') {
+    await updateVideo(id, { status: 'rejected' });
+    await tg('answerCallbackQuery', { callback_query_id: cb.id, text: 'Удалено' });
+    await removeButtons();
+    return notify(`🗑 Ролик #${id} удалён. Новый придёт по расписанию или отправь /new`);
+  }
+
+  if (action === 'redo') {
+    await setSetting('awaiting_redo', String(id));
+    await tg('answerCallbackQuery', { callback_query_id: cb.id });
+    await removeButtons();
+    return notify('✏️ Что исправить? Напиши одним сообщением (например: «сделай смешнее» или «другие герои»).', {
+      reply_markup: {
+        inline_keyboard: [[{ text: '🎲 Просто сделай другой вариант', callback_data: `redonow:${id}` }]],
+      },
+    });
+  }
+
+  if (action === 'redonow') {
+    await setSetting('awaiting_redo', '');
+    await tg('answerCallbackQuery', { callback_query_id: cb.id });
+    await removeButtons();
+    return redo(id, '');
+  }
+
+  return tg('answerCallbackQuery', { callback_query_id: cb.id });
+}
+
+async function redo(id, comment) {
+  await updateVideo(id, { status: 'redo', redo_comment: comment || null });
+  await startRender(id);
+  await notify(`🔄 Переделываю ролик #${id}${comment ? ` с учётом: «${escapeHtml(comment)}»` : ''}. Пришлю через 5–10 минут.`);
+}

@@ -1,0 +1,8 @@
+{
+  "installCommand": "npm install --omit=optional",
+  "functions": {
+    "api/*.js": {
+      "maxDuration": 300
+    }
+  }
+}
